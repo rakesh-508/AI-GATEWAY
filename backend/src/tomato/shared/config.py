@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     environment: str = "local"
     log_level: str = "INFO"
 
-    database_url: str = "postgresql://tomato:tomato@localhost:5432/tomato"
+    database_url: str = "postgresql://tomato:tomato@localhost:5433/tomato"
     redis_url: str = "redis://localhost:6379/0"
 
     groq_api_key: str = ""

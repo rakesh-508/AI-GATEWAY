@@ -11,7 +11,7 @@ services:
       POSTGRES_PASSWORD: tomato
       POSTGRES_DB: tomato
     ports:
-      - "5432:5432"
+      - "5433:5432"   # 5433 on your machine, because a Windows Postgres already uses 5432
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

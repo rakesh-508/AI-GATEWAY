@@ -1,0 +1,65 @@
+"""Authentication: turn "Authorization: Bearer tmt_..." into "this request belongs to team X".
+
+This is the first check on the hot path. Every later check needs to know the team:
+rate limits (per key), budgets and guardrails (per team), routing policy (per team).
+"""
+
+import uuid
+from dataclasses import dataclass
+from decimal import Decimal
+
+from tomato.shared.errors import AuthenticationError
+from tomato.shared.repositories import ApiKeyRepository
+from tomato.shared.security import hash_api_key
+
+
+@dataclass(frozen=True)
+class AuthContext:
+    """Everything later steps need to know about the caller. Read-only (frozen)."""
+
+    team_id: uuid.UUID
+    team_name: str
+    api_key_id: uuid.UUID
+    rpm_limit: int
+    budget_inr: Decimal | None
+    token_budget: int | None
+    blocked_topics: tuple[str, ...]
+    routing_policy: str
+
+
+class Authenticator:
+    def __init__(self, keys: ApiKeyRepository):
+        self._keys = keys
+
+    async def authenticate(self, authorization_header: str | None) -> AuthContext:
+        token = self._extract_bearer_token(authorization_header)
+
+        api_key = await self._keys.find_active_by_hash(hash_api_key(token))
+        if api_key is None:
+            # Same message for "unknown" and "deactivated": don't tell an attacker which keys exist.
+            raise AuthenticationError("Invalid API key.")
+
+        team = api_key.team
+        return AuthContext(
+            team_id=team.id,
+            team_name=team.name,
+            api_key_id=api_key.id,
+            rpm_limit=api_key.rpm_limit,
+            budget_inr=team.budget_inr,
+            token_budget=team.token_budget,
+            blocked_topics=tuple(team.blocked_topics or ()),
+            routing_policy=team.routing_policy,
+        )
+
+    @staticmethod
+    def _extract_bearer_token(header: str | None) -> str:
+        if not header:
+            raise AuthenticationError(
+                "Missing API key. Send it as 'Authorization: Bearer <key>'.", code="missing_api_key"
+            )
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            raise AuthenticationError(
+                "Malformed Authorization header. Expected 'Bearer <key>'.", code="invalid_auth_header"
+            )
+        return token.strip()
