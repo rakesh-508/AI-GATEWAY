@@ -1,0 +1,40 @@
+"""Settings for every service, read from environment variables (or a .env file).
+
+Why a settings class rather than calling os.getenv() everywhere:
+- All settings live in one place, so it's easy to see what the app needs.
+- Pydantic checks types at startup. A wrong value fails immediately, not halfway through a request.
+- Tests can create a Settings object with different values (dependency inversion).
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The repo root holds the .env file: backend/src/tomato/shared/config.py -> up 4 levels.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=_REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    environment: str = "local"
+    log_level: str = "INFO"
+
+    database_url: str = "postgresql://tomato:tomato@localhost:5432/tomato"
+    redis_url: str = "redis://localhost:6379/0"
+
+    groq_api_key: str = ""
+    gemini_api_key: str = ""
+
+    enable_eval_hooks: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return one shared Settings object (created once, then reused)."""
+    return Settings()
