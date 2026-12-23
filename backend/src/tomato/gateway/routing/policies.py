@@ -52,6 +52,7 @@ class FastestPolicy:
 
 
 DEFAULT_POLICY = "cheapest"
+POLICY_NAMES = ("cheapest", "fastest", "best_quality")  # what the admin UI may pick; a test keeps it in sync
 
 
 def build_policies(latency: LatencyTracker) -> dict[str, RoutingPolicy]:

@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from tomato.control_plane import evals_api, prompts_api
+from tomato.control_plane import dashboard_api, evals_api, prompts_api, teams_api
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.errors import GatewayError
@@ -43,6 +43,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict:
         return {"status": "ok", "service": "control-plane", "admin_api": bool(settings.admin_token)}
 
+    app.include_router(teams_api.router)
+    app.include_router(dashboard_api.router)
     app.include_router(prompts_api.router)
     app.include_router(evals_api.router)
     return app
