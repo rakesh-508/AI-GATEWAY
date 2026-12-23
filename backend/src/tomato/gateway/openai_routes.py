@@ -1,7 +1,8 @@
 """The OpenAI-compatible API (/v1/...). Endpoints only do HTTP; ChatService does the work."""
 
 import json
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Callable
 
 from typing import Annotated
 
@@ -16,8 +17,11 @@ from tomato.gateway.resilience.chaos import parse_failing_providers
 from tomato.gateway.resilience.fallback import Attempt
 from tomato.gateway.routing.router import RoutePlan
 from tomato.gateway.schemas import ChatCompletionRequest
+from tomato.shared.errors import GatewayError
+from tomato.traces.model import build_trace
 
 router = APIRouter(prefix="/v1", tags=["openai-compatible"])
+log = logging.getLogger("tomato.gateway")
 
 
 @router.post("/chat/completions", response_model=None)
@@ -25,26 +29,48 @@ async def chat_completions(
     body: ChatCompletionRequest,
     auth: AuthDep,
     chat: ChatServiceDep,
+    request: Request,
     response: Response,
     x_tomato_chaos: Annotated[str | None, Header(description="Test hook, e.g. fail-provider=groq")] = None,
 ) -> dict | StreamingResponse:
     ctx = RequestContext(auth=auth, failing=parse_failing_providers(x_tomato_chaos))
+    requested_model = body.model
 
-    if body.stream:
-        handle = await chat.open_stream(body, ctx)  # errors before the first chunk become normal HTTP errors
-        return StreamingResponse(
-            _sse(handle, client_wants_usage=body.wants_stream_usage()),
-            media_type="text/event-stream",
-            headers={
-                **_debug_headers(handle.provider, handle.model.name, handle.plan, handle.attempts),
-                **_pii_header(ctx),
-                "X-Tomato-First-Chunk-Ms": f"{handle.first_chunk_ms:.0f}",
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",  # tell proxies (nginx etc.) not to hold chunks back
-            },
-        )
+    def finish(status: int, error_code: str | None = None, error_message: str | None = None) -> None:
+        """The request is over: send ONE trace to the queue (never waits) and log one line (no content)."""
+        trace = build_trace(ctx, endpoint="/v1/chat/completions", requested_model=requested_model,
+                            stream=body.stream, messages=body.messages, status_code=status,
+                            error_code=error_code, error_message=error_message)
+        request.app.state.traces.publish(trace)
+        log.info("request=%s team=%s model=%s status=%s latency_ms=%.0f cost_inr=%s fallback=%s",
+                 ctx.request_id, auth.team_name, ctx.model, status, trace["latency_ms"], ctx.cost_inr, trace["fallback"])
 
-    outcome = await chat.complete(body, ctx)
+    try:
+        if body.stream:
+            handle = await chat.open_stream(body, ctx)  # errors before the first chunk become normal HTTP errors
+            return StreamingResponse(
+                _sse(handle, client_wants_usage=body.wants_stream_usage(), on_end=finish),
+                media_type="text/event-stream",
+                headers={
+                    "X-Request-Id": ctx.request_id,
+                    **_debug_headers(handle.provider, handle.model.name, handle.plan, handle.attempts),
+                    **_pii_header(ctx),
+                    "X-Tomato-First-Chunk-Ms": f"{handle.first_chunk_ms:.0f}",
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",  # tell proxies (nginx etc.) not to hold chunks back
+                },
+            )
+
+        outcome = await chat.complete(body, ctx)
+    except GatewayError as error:  # 429, 400, 502…: still one trace, so the dashboard's error rate is real
+        finish(error.status_code, error.code, error.message)
+        error.headers = {**error.headers, "X-Request-Id": ctx.request_id}
+        raise
+    except Exception as error:
+        finish(500, "internal_error", str(error))
+        raise
+
+    response.headers["X-Request-Id"] = ctx.request_id  # look the trace up by this id
     response.headers.update(_debug_headers(outcome.result.provider, outcome.model.name, outcome.plan, outcome.attempts))
     response.headers.update(_pii_header(ctx))
     response.headers["X-Tomato-Provider-Latency-Ms"] = f"{outcome.result.latency_ms:.0f}"
@@ -53,11 +79,14 @@ async def chat_completions(
         response.headers["X-Tomato-Schema"] = outcome.schema  # "valid" or "repaired"
     answer = dict(outcome.result.body)
     answer["model"] = outcome.model.name  # report OUR model name, not the provider's internal one
+    finish(200)
     return answer
 
 
-async def _sse(handle: StreamHandle, *, client_wants_usage: bool) -> AsyncIterator[str]:
+async def _sse(handle: StreamHandle, *, client_wants_usage: bool,
+               on_end: Callable[..., None] | None = None) -> AsyncIterator[str]:
     """Turn chunks into Server-Sent Events:  "data: {json}\\n\\n" ... "data: [DONE]\\n\\n"."""
+    error_code = error_message = None
     try:
         async for chunk in handle.chunks:
             # A usage-only chunk has an empty "choices" list. Many apps do chunk.choices[0] and would
@@ -73,7 +102,13 @@ async def _sse(handle: StreamHandle, *, client_wants_usage: bool) -> AsyncIterat
     except ProviderError as error:
         # The stream already started (200 was sent), so we can't change the status code.
         # The OpenAI way: send an error event inside the stream.
+        error_code, error_message = "stream_interrupted", str(error)
         yield f"data: {json.dumps({'error': {'message': str(error), 'type': 'upstream_error'}})}\n\n"
+    finally:
+        # Runs when the stream ends, fails, or the app disconnects: the trace is sent in every case.
+        await handle.chunks.aclose()  # make sure usage was charged before we read it
+        if on_end:
+            on_end(200, error_code, error_message)
     yield "data: [DONE]\n\n"
 
 

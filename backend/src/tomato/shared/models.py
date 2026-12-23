@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, Numeric, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -63,3 +63,44 @@ class ApiKey(Base):
 
     # lazy="joined": loading a key also loads its team in the same query (one round trip, not two).
     team: Mapped[Team] = relationship(back_populates="api_keys", lazy="joined")
+
+
+class Trace(Base):
+    """One row per gateway request (Step 9). Written by the trace worker, never by the gateway itself.
+
+    No foreign key to teams: traces are history. They must survive a team being deleted,
+    and writing them must never fail because of a missing team row. team_name is copied for the same reason.
+    """
+
+    __tablename__ = "traces"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)  # = the request id (X-Request-Id)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    team_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    team_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    api_key_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    endpoint: Mapped[str] = mapped_column(String(100))
+    requested_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    policy: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    routed: Mapped[bool] = mapped_column(Boolean, default=False)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    stream: Mapped[bool] = mapped_column(Boolean, default=False)
+    status_code: Mapped[int] = mapped_column(Integer)
+    error_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_inr: Mapped[Decimal] = mapped_column(Numeric(14, 6), default=0)
+    latency_ms: Mapped[float] = mapped_column(Float)
+    provider_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    overhead_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    first_chunk_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
+    fallback: Mapped[bool] = mapped_column(Boolean, default=False)
+    attempts: Mapped[list] = mapped_column(JSONB, default=list)
+    pii_redacted: Mapped[dict] = mapped_column(JSONB, default=dict)
+    schema_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    input_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    output_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)

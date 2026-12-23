@@ -1,5 +1,4 @@
 import json
-from types import SimpleNamespace
 
 from tomato.gateway.providers.base import ProviderError
 
@@ -85,12 +84,17 @@ async def test_stream_handle_keeps_the_last_usage_total():
     fake.stream = gemini_like_stream
     catalog, registry, latency = ModelCatalog(DEFAULT_MODELS), ProviderRegistry([fake]), LatencyTracker()
     service = ChatService(Router(catalog, registry, build_policies(latency)), FallbackRunner(registry, BreakerRegistry(), latency))
-    ctx = SimpleNamespace(auth=SimpleNamespace(routing_policy="cheapest", team_id=None), failing=frozenset())
+    from tomato.gateway.auth import AuthContext
+    from tomato.gateway.context import RequestContext
+    auth = AuthContext(team_id=None, team_name="t", api_key_id=None, rpm_limit=60, budget_inr=None,
+                       token_budget=None, blocked_topics=(), routing_policy="cheapest")
+    ctx = RequestContext(auth=auth)
     handle = await service.open_stream(ChatCompletionRequest(model="groq/gpt-oss-20b", stream=True, **HELLO), ctx)
     async for _ in handle.chunks:
         pass
 
     assert handle.usage.completion_tokens == 66  # not 4 + 20 + 66 = 90
+    assert ctx.usage.completion_tokens == 66 and ctx.output_text == "xxx"  # what the trace will record
 
 
 def test_all_providers_failing_before_first_chunk_gives_real_http_error(client, api_key, fake_providers):

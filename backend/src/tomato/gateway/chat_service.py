@@ -16,7 +16,6 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from tomato.gateway.auth import AuthContext
 from tomato.gateway.context import RequestContext
 from tomato.gateway.catalog import ModelInfo
 from tomato.gateway.guardrails.schema import OutputSpec, answer_text, repair_messages
@@ -27,6 +26,8 @@ from tomato.gateway.resilience.fallback import Attempt, FallbackRunner
 from tomato.gateway.routing.router import RoutePlan, Router
 from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import SchemaValidationError
+
+PREVIEW_CHARS = 500
 
 
 @dataclass(frozen=True)
@@ -82,11 +83,11 @@ class ChatService:
 
     async def complete(self, request: ChatCompletionRequest, ctx: RequestContext) -> ChatOutcome:
         await self._run_checks(request, ctx)
-        plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        plan = self._plan(request, ctx)
         payload = request.provider_payload()
         model, result, attempts = await self._fallback.chat(plan.candidates, payload, ctx.failing)
         cost = model.cost_inr(result.usage)  # the price of the model that REALLY answered
-        await self._charge(ctx.auth, cost, result.usage.total_tokens)
+        await self._charge(ctx, cost, result.usage, result.latency_ms)
 
         spec = OutputSpec.from_request(getattr(request, "response_format", None))
         schema = None
@@ -100,12 +101,14 @@ class ChatService:
                 model, result, more = await self._fallback.chat(order, retry, ctx.failing)
                 attempts += more
                 repair_cost = model.cost_inr(result.usage)
-                await self._charge(ctx.auth, repair_cost, result.usage.total_tokens)  # both tries are paid for
+                await self._charge(ctx, repair_cost, result.usage, result.latency_ms)  # both tries are paid for
                 cost += repair_cost
                 problem = spec.problem(answer_text(result.body))
                 if problem:
+                    self._note_answer(ctx, model, result.provider, attempts, "invalid", answer_text(result.body))
                     raise SchemaValidationError(f"The model's answer did not match the requested JSON format after one repair try. {problem}")
                 schema = "repaired"
+        self._note_answer(ctx, model, result.provider, attempts, schema, answer_text(result.body))
         return ChatOutcome(model=model, plan=plan, result=result, attempts=attempts, cost_inr=cost, schema=schema)
 
     async def open_stream(self, request: ChatCompletionRequest, ctx: RequestContext) -> StreamHandle:
@@ -115,23 +118,25 @@ class ChatService:
         After it, the "200 OK" goes out and we're committed to this model.
         """
         await self._run_checks(request, ctx)
-        plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        plan = self._plan(request, ctx)
         start = await self._fallback.open_stream(plan.candidates, request.provider_payload(), ctx.failing)
         handle = StreamHandle(
             model=start.model, plan=plan, provider=start.provider,
             attempts=start.attempts, first_chunk_ms=start.first_chunk_ms,
         )
-        handle.chunks = self._watch(handle, ctx.auth, start.first_chunk, start.rest)
+        self._note_answer(ctx, start.model, start.provider, start.attempts, None, "")
+        ctx.first_chunk_ms = start.first_chunk_ms
+        handle.chunks = self._watch(handle, ctx, start.first_chunk, start.rest)
         return handle
 
-    async def _watch(self, handle: StreamHandle, auth: AuthContext, first: dict | None, rest: AsyncIterator[dict]):
+    async def _watch(self, handle: StreamHandle, ctx: RequestContext, first: dict | None, rest: AsyncIterator[dict]):
         """Pass every chunk on unchanged, note the token usage as it goes by, and charge at the end."""
         try:
             if first is not None:
-                self._note_usage(handle, first)
+                self._note_chunk(handle, ctx, first)
                 yield first
             async for chunk in rest:
-                self._note_usage(handle, chunk)
+                self._note_chunk(handle, ctx, chunk)
                 yield chunk
         except ProviderError:
             self._fallback.report_mid_stream_failure(handle.provider)
@@ -139,14 +144,30 @@ class ChatService:
         finally:
             # Runs when the stream ends: normally, on error, or if the app disconnects.
             # We charge whatever usage the provider reported, so a broken stream is still paid for.
-            await self._charge(auth, handle.model.cost_inr(handle.usage), handle.usage.total_tokens)
+            await self._charge(ctx, handle.model.cost_inr(handle.usage), handle.usage)
 
-    async def _charge(self, auth: AuthContext, cost: Decimal, tokens: int) -> None:
+    def _plan(self, request: ChatCompletionRequest, ctx: RequestContext) -> RoutePlan:
+        plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        ctx.policy, ctx.routed = plan.policy, plan.routed
+        return plan
+
+    async def _charge(self, ctx: RequestContext, cost: Decimal, usage: Usage, provider_ms: float | None = None) -> None:
+        ctx.add_call(usage, cost, provider_ms)  # for the trace
         if self._meter is not None:
-            await self._meter.charge(auth.team_id, cost, tokens)
+            await self._meter.charge(ctx.auth.team_id, cost, usage.total_tokens)
 
     @staticmethod
-    def _note_usage(handle: StreamHandle, chunk: dict) -> None:
+    def _note_answer(ctx: RequestContext, model: ModelInfo, provider: str, attempts: list[Attempt],
+                     schema: str | None, text: str | None) -> None:
+        ctx.model, ctx.provider, ctx.schema = model.name, provider, schema
+        ctx.attempts = [str(a) for a in attempts]
+        ctx.output_text = text or ""
+
+    @staticmethod
+    def _note_chunk(handle: StreamHandle, ctx: RequestContext, chunk: dict) -> None:
         usage = chunk.get("usage")
         if usage:
             handle.usage = Usage.from_openai(usage)  # keep the LATEST value (Gemini sends running totals)
+        if len(ctx.output_text) < PREVIEW_CHARS:  # keep the start of the answer for the trace preview
+            for choice in chunk.get("choices") or []:
+                ctx.output_text += (choice.get("delta") or {}).get("content") or ""

@@ -6,6 +6,7 @@ create_app() is an "application factory": it builds and returns a new app.
 Tests call it with their own Settings, and each step registers its routers here.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -29,11 +30,13 @@ from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.errors import GatewayError
 from tomato.shared.redis_client import create_redis
+from tomato.traces.publisher import TracePublisher
 
 
 def create_app(settings: Settings | None = None, *, registry: ProviderRegistry | None = None) -> FastAPI:
     """registry: tests pass a registry of fake providers, so they never call the real APIs."""
     settings = settings or get_settings()
+    _setup_logging(settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -60,8 +63,12 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
             BlockedTopicCheck(),  # before PII: topics must see the real words
             PiiRedactionCheck(),  # last: everything after this (providers, traces) sees only redacted text
         ]
+        # Traces leave through an in-memory queue + background task: never on the request's time (Step 9).
+        app.state.traces = TracePublisher(app.state.redis)
+        await app.state.traces.start()
         yield
-        # Shutdown: close DB, Redis and provider connections cleanly.
+        # Shutdown: send the last queued traces, then close DB, Redis and provider connections cleanly.
+        await app.state.traces.stop()
         await app.state.redis.aclose()
         await app.state.registry.aclose()
         await engine.dispose()
@@ -78,11 +85,13 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         """Liveness check: answers if the process is running. Used by Docker and the host.
         Also shows each provider's circuit breaker state (no secrets), handy for demos and debugging."""
         breakers = getattr(request.app.state, "breakers", None)
+        traces = getattr(request.app.state, "traces", None)
         return {
             "status": "ok",
             "service": "gateway",
             "environment": settings.environment,
             "breakers": breakers.snapshot() if breakers else {},
+            "traces": {"published": traces.published, "dropped": traces.dropped} if traces else {},
         }
 
     app.include_router(openai_routes.router)
@@ -90,6 +99,16 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         app.include_router(eval_hooks.router)
 
     return app
+
+
+def _setup_logging(level: str) -> None:
+    """Print our own log lines (one per request: id, team, model, status, latency, ₹; never prompt text)."""
+    logger = logging.getLogger("tomato")
+    logger.setLevel(level.upper())
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
 
 
 app = create_app()
