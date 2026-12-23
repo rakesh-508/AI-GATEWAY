@@ -1,0 +1,94 @@
+// The only file that talks to the control plane. Every call sends the admin token as a Bearer header.
+// In dev, Vite proxies /api to localhost:8001; in production the control plane serves this app itself,
+// so it's always same-origin (no CORS, token never sent to another site).
+
+const TOKEN_KEY = "tomato-admin-token";
+
+export const auth = {
+  get: () => sessionStorage.getItem(TOKEN_KEY), // sessionStorage: gone when the tab closes
+  set: (t: string) => sessionStorage.setItem(TOKEN_KEY, t),
+  clear: () => sessionStorage.removeItem(TOKEN_KEY),
+};
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export async function api<T = any>(path: string, options: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
+  const token = options.token ?? auth.get();
+  const response = await fetch(path, {
+    method: options.method ?? (options.body !== undefined ? "POST" : "GET"),
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await response.text();
+  const data = text ? safeJson(text) : null;
+  if (!response.ok) {
+    if (response.status === 401 && !options.token) {
+      auth.clear();
+      window.dispatchEvent(new Event("tomato-logout"));
+    }
+    throw new ApiError(response.status, errorMessage(data, response.status), data?.error?.code);
+  }
+  return data as T;
+}
+
+function safeJson(text: string): any {
+  try { return JSON.parse(text); } catch { return { error: { message: text } }; }
+}
+
+function errorMessage(data: any, status: number): string {
+  if (data?.error?.message) return data.error.message;                // our OpenAI-shaped errors
+  if (Array.isArray(data?.detail)) {                                    // FastAPI validation (422)
+    return data.detail.map((d: any) => `${(d.loc ?? []).slice(1).join(".")}: ${d.msg}`).join("; ");
+  }
+  if (typeof data?.detail === "string") return data.detail;
+  return `Request failed (${status})`;
+}
+
+// ---------------------------------------------------------------- types (what the API returns)
+export type Usage = { period: string; spent_inr: number; tokens: number; budget_inr: number | null; token_budget: number | null; budget_used: number | null };
+export type Key = { id: string; team_id: string; name: string; prefix: string; rpm_limit: number; is_active: boolean; created_at: string };
+export type NewKey = Key & { api_key: string; note: string };
+export type Team = {
+  id: string; name: string; budget_inr: number | null; token_budget: number | null; blocked_topics: string[];
+  routing_policy: string; cache_enabled: boolean; cache_threshold: number; cache_ttl_s: number; created_at: string;
+  active_keys?: number; usage?: Usage; keys?: Key[];
+};
+export type Meta = { routing_policies: string[]; default_policy: string; models: { name: string; provider: string; quality: number; input_usd_per_1m: number; output_usd_per_1m: number }[] };
+export type Summary = { requests: number; p50_ms: number | null; p95_ms: number | null; p95_overhead_ms: number | null; error_rate: number | null; cache_hit_rate: number | null; fallback_rate: number | null; spend_inr: number };
+export type Bucket = { bucket: string; requests: number; p50_ms: number; p95_ms: number; error_rate: number; spend_inr: number };
+export type Dashboard = {
+  window_minutes: number; bucket_seconds: number; summary: Summary; timeseries: Bucket[];
+  spend_by_team: { team_id: string | null; team_name: string | null; requests: number; tokens: number; spend_inr: number }[];
+  by_model: { model: string; provider: string | null; requests: number; p95_ms: number; error_rate: number; spend_inr: number }[];
+};
+export type Trace = {
+  id: string; created_at: string; team_id: string | null; team_name: string | null; endpoint?: string;
+  requested_model?: string | null; policy?: string | null; routed?: boolean; model: string | null; provider: string | null;
+  status_code: number; error_code: string | null; error_message?: string | null;
+  prompt_tokens?: number; completion_tokens?: number; total_tokens: number; cost_inr: number;
+  latency_ms: number; provider_ms?: number | null; overhead_ms: number | null; first_chunk_ms?: number | null;
+  cache_hit: boolean; fallback: boolean;
+  attempts: string[]; // e.g. "groq/gpt-oss-20b=rate_limited", then "groq/gpt-oss-120b=ok"
+  pii_redacted: Record<string, number>; schema_status?: string | null;
+  prompt_name: string | null; prompt_version: number | null; session_id: string | null;
+  input_preview: string | null; output_preview: string | null;
+};
+export type PromptVersion = { version: number; messages: { role: string; content: string }[]; variables: string[]; params: Record<string, unknown>; notes: string | null; created_at: string };
+export type Prompt = { id: string; team_id: string; name: string; description: string | null; live_version: number | null; created_at: string; versions: PromptVersion[] };
+export type Dataset = { id: string; team_id: string; name: string; description: string | null; scorer: { type: string; [k: string]: unknown }; cases: { id: string; variables: Record<string, unknown>; expected: string }[] };
+export type RunRow = { version: number; model: string; cases: number; passed: number; errors: number; accuracy: number; p50_ms: number | null; p95_ms: number | null; total_cost_inr: number; cost_per_case_inr: number; total_tokens: number };
+export type Run = {
+  id: string; team_id: string; prompt_id: string; dataset_id: string; versions: number[]; models: string[];
+  status: "queued" | "running" | "done" | "failed"; summary: { rows: RunRow[]; winner: { version: number; model: string } | null; promoted?: unknown } | null;
+  error: string | null; created_at: string; started_at: string | null; finished_at: string | null;
+};
+export type AgentStep = { tool: string; arguments: Record<string, unknown>; result: Record<string, unknown> };
+export type AgentReply = { reply: string; session_id: string; steps: AgentStep[]; request_ids: string[]; models: string[]; history: { role: string; content: string }[] };

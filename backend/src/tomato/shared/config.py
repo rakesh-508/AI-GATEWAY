@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     # Refund agent (Step 13): a normal app of one team, calling the gateway with that team's key.
     agent_api_key: str = ""
     agent_model: str = "auto"  # "auto" = the team's routing policy decides
+    agent_url: str = "http://localhost:8002"
+    admin_ui_dir: str = ""  # built React admin UI; empty = <repo>/frontend/dist  # where the control plane (admin UI) finds the agent service
 
     eval_concurrency: int = 2  # calls at once per run: free tiers allow only a few requests per second
 

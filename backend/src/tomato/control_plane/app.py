@@ -9,14 +9,17 @@ only the database and Redis: the control plane WRITES config, the gateway READS 
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
-from tomato.control_plane import dashboard_api, evals_api, prompts_api, teams_api
+from tomato.control_plane import agent_api, dashboard_api, evals_api, prompts_api, teams_api
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
-from tomato.shared.errors import GatewayError
+from tomato.shared.errors import GatewayError, NotFoundError
 from tomato.shared.redis_client import create_redis
 
 
@@ -28,7 +31,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_engine(settings.database_url)
         app.state.sessionmaker = create_sessionmaker(engine)
         app.state.redis = create_redis(settings.redis_url)
+        # An agent chat makes several LLM calls, so allow a long wait.
+        app.state.agent_http = httpx.AsyncClient(base_url=settings.agent_url, timeout=180)
         yield
+        await app.state.agent_http.aclose()
         await app.state.redis.aclose()
         await engine.dispose()
 
@@ -47,7 +53,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dashboard_api.router)
     app.include_router(prompts_api.router)
     app.include_router(evals_api.router)
+    app.include_router(agent_api.router)
+    mount_admin_ui(app, Path(settings.admin_ui_dir) if settings.admin_ui_dir else DEFAULT_UI_DIR)
     return app
+
+
+DEFAULT_UI_DIR = Path(__file__).resolve().parents[4] / "frontend" / "dist"  # built by `npm run build`
+
+
+def mount_admin_ui(app: FastAPI, ui: Path) -> None:
+    """Serve the React admin UI from the same origin as the API: one URL, no CORS, token never cross-site.
+
+    Any path that isn't an API route or a real file gets index.html, so the React router can handle
+    deep links like /teams/123 after a page refresh. Skipped if the UI hasn't been built.
+    """
+    if not (ui / "index.html").is_file():
+        return
+    root = ui.resolve()
+    if (root / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=root / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def admin_ui(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise NotFoundError(f"No API route /{path}.")
+        file = (root / path).resolve()
+        if path and file.is_file() and root in file.parents:  # never serve files outside the UI folder
+            return FileResponse(file)
+        return FileResponse(root / "index.html")
 
 
 app = create_app()
