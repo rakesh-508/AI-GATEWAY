@@ -27,3 +27,19 @@ class AuthenticationError(GatewayError):
     status_code = 401
     error_type = "authentication_error"
     code = "invalid_api_key"
+
+
+class InvalidRequestError(GatewayError):
+    """The caller's request is wrong (bad field, unknown model at the provider...). Retrying won't help."""
+
+    status_code = 400
+    error_type = "invalid_request_error"
+    code = "invalid_request"
+
+
+class UpstreamProviderError(GatewayError):
+    """The LLM provider failed (429, 5xx, timeout). 502 = "the server behind me failed"."""
+
+    status_code = 502
+    error_type = "upstream_error"
+    code = "provider_error"

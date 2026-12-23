@@ -13,6 +13,7 @@ from fastapi.security import APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tomato.gateway.auth import AuthContext, Authenticator
+from tomato.gateway.chat_service import ChatService
 from tomato.shared.repositories import SqlApiKeyRepository, SqlTeamRepository
 from tomato.shared.teams import TeamService
 
@@ -54,3 +55,11 @@ async def require_auth(
 
 
 AuthDep = Annotated[AuthContext, Depends(require_auth)]
+
+
+def get_chat_service(request: Request) -> ChatService:
+    """The catalog and registry were created once at startup (app.py). Every request reuses them."""
+    return ChatService(catalog=request.app.state.catalog, registry=request.app.state.registry)
+
+
+ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]

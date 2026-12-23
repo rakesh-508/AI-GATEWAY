@@ -68,7 +68,7 @@ def test_valid_key_is_accepted(client):
     response = client.get("/v1/models", headers={"Authorization": f"Bearer {key}"})
 
     assert response.status_code == 200
-    assert response.json() == {"object": "list", "data": []}
+    assert response.json()["object"] == "list"
 
 
 def test_missing_key_gives_openai_style_401(client):

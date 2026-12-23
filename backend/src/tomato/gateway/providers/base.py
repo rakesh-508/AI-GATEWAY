@@ -1,0 +1,66 @@
+"""The provider interface: the one shape every LLM provider must fit.
+
+Pattern: Adapter. Each provider (Groq, Gemini, ...) gets an adapter class that turns its own
+API into this interface. The rest of the gateway only knows LLMProvider, never Groq or Gemini.
+
+SOLID:
+- L (Liskov): any LLMProvider can replace any other, and the gateway still works.
+- O (open/closed): a new provider is a new class. Existing code doesn't change.
+- D (dependency inversion): routing, fallbacks and the endpoint depend on this interface.
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Usage:
+    """Token counts as reported by the provider. Used for cost (₹) and budgets in Step 7."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
+class ChatResult:
+    """What every provider returns, whichever provider it is."""
+
+    provider: str      # "groq", "gemini"
+    model: str         # the provider's model id, e.g. "openai/gpt-oss-20b"
+    body: dict         # the full response, in OpenAI format
+    usage: Usage
+    latency_ms: float  # time spent waiting for the provider
+
+
+class ProviderError(Exception):
+    """Any failure talking to a provider, in one shape.
+
+    retryable is the important part. Step 6 uses it to decide what to do next:
+      True  → 429 (rate limited), 5xx (provider broken), timeout, network error: try again or fall back
+      False → 400/401/404 (our request is wrong): retrying won't help, so fail fast
+    """
+
+    def __init__(self, provider: str, message: str, *, status_code: int | None, retryable: bool, kind: str):
+        super().__init__(f"[{provider}] {message}")
+        self.provider = provider
+        self.message = message
+        self.status_code = status_code
+        self.retryable = retryable
+        self.kind = kind  # "rate_limited", "server_error", "timeout", "network", "bad_request"
+
+
+class LLMProvider(ABC):
+    """The interface. Every provider adapter must implement chat()."""
+
+    name: str
+
+    @abstractmethod
+    async def chat(self, payload: dict, model: str) -> ChatResult:
+        """Send one chat request (OpenAI format) to this provider's `model` and return the result."""
+
+    async def aclose(self) -> None:
+        """Release network connections when the app shuts down."""

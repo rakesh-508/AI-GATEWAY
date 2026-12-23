@@ -13,21 +13,27 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from tomato.gateway import eval_hooks, openai_routes
+from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
+from tomato.gateway.providers.registry import ProviderRegistry, build_registry
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.errors import GatewayError
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, registry: ProviderRegistry | None = None) -> FastAPI:
+    """registry: tests pass a registry of fake providers, so they never call the real APIs."""
     settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Startup: open the connection pool once for the whole process.
+        # Startup, once per process: open the DB pool, create the provider adapters, load the menu.
         engine = create_engine(settings.database_url)
         app.state.sessionmaker = create_sessionmaker(engine)
+        app.state.registry = registry or build_registry(settings)
+        app.state.catalog = ModelCatalog(DEFAULT_MODELS)
         yield
-        # Shutdown: close all connections cleanly.
+        # Shutdown: close DB and provider connections cleanly.
+        await app.state.registry.aclose()
         await engine.dispose()
 
     app = FastAPI(title="Tomato AI Gateway", version="0.1.0", lifespan=lifespan)

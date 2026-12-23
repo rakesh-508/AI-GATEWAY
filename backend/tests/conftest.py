@@ -16,7 +16,9 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
+from tests.fakes import FakeProvider
 from tomato.gateway.app import create_app
+from tomato.gateway.providers.registry import ProviderRegistry
 from tomato.shared.config import Settings
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -50,10 +52,24 @@ def settings(test_database_url: str) -> Settings:
 
 
 @pytest.fixture
-def client(settings: Settings):
+def fake_providers() -> dict[str, FakeProvider]:
+    """Fake Groq and Gemini. Tests can change them, e.g. fake_providers["groq"].fail_with = ..."""
+    return {"groq": FakeProvider("groq", reply="hello from fake groq"),
+            "gemini": FakeProvider("gemini", reply="hello from fake gemini")}
+
+
+@pytest.fixture
+def client(settings: Settings, fake_providers: dict[str, FakeProvider]):
     # "with" runs the app's startup and shutdown (opens and closes the DB connection pool).
-    with TestClient(create_app(settings)) as test_client:
+    registry = ProviderRegistry(list(fake_providers.values()))
+    with TestClient(create_app(settings, registry=registry)) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def api_key(client) -> str:
+    """A fresh team + key for one test."""
+    return client.post("/api/eval/team", json={}).json()["api_key"]
 
 
 def query_db(sql: str, *args):
