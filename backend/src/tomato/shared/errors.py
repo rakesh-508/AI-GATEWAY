@@ -38,6 +38,20 @@ class InvalidRequestError(GatewayError):
     code = "invalid_request"
 
 
+class NotFoundError(GatewayError):
+    status_code = 404
+    error_type = "invalid_request_error"
+    code = "not_found"
+
+
+class ConflictError(GatewayError):
+    """The thing already exists (e.g. a prompt with this name in this team)."""
+
+    status_code = 409
+    error_type = "invalid_request_error"
+    code = "already_exists"
+
+
 class BlockedTopicError(InvalidRequestError):
     """The user asked about a topic their team blocked. 400: sending it again won't help."""
 

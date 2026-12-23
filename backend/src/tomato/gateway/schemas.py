@@ -8,15 +8,22 @@ without us listing them all.
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ChatCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     model: str
-    messages: list[dict[str, Any]] = Field(min_length=1)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
     stream: bool = False
+    prompt: dict[str, Any] | None = None  # a registry prompt (Step 11), OpenAI's {"id", "version", "variables"}
+
+    @model_validator(mode="after")
+    def _needs_messages_or_prompt(self) -> "ChatCompletionRequest":
+        if not self.messages and not self.prompt:
+            raise ValueError("Send 'messages', or a registry 'prompt', or both.")
+        return self
 
     def wants_stream_usage(self) -> bool:
         """Did the app ask for the usage chunk at the end of a stream? (stream_options.include_usage)"""
@@ -25,4 +32,4 @@ class ChatCompletionRequest(BaseModel):
 
     def provider_payload(self) -> dict[str, Any]:
         """Everything except `model`: the adapter sets the provider's own model name."""
-        return self.model_dump(exclude={"model"}, exclude_none=True)
+        return self.model_dump(exclude={"model", "prompt"}, exclude_none=True)  # prompt is ours, not the provider's

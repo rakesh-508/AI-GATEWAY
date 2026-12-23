@@ -29,7 +29,8 @@ from tomato.gateway.providers.base import ChatResult, ProviderError, Usage
 from tomato.gateway.resilience.fallback import Attempt, FallbackRunner
 from tomato.gateway.routing.router import RoutePlan, Router
 from tomato.gateway.schemas import ChatCompletionRequest
-from tomato.shared.errors import SchemaValidationError
+from tomato.gateway.prompts import PromptResolver, apply_prompt, parse_prompt_ref
+from tomato.shared.errors import InvalidRequestError, SchemaValidationError
 
 PREVIEW_CHARS = 500
 
@@ -85,14 +86,20 @@ class ChatService:
         checks: list[PreCallCheck] | None = None,
         meter: UsageMeter | None = None,
         cache: SemanticCache | None = None,
+        prompts: PromptResolver | None = None,
     ):
         self._router = router
         self._fallback = fallback
         self._checks = checks or []
         self._meter = meter
         self._cache = cache
+        self._prompts = prompts
 
     async def _run_checks(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
+        # 0. A registry prompt becomes real messages FIRST, so every check (blocked topics, PII),
+        #    the cache key and the trace see exactly what the model will see.
+        if request.prompt:
+            await self._apply_prompt(request, ctx)
         for check in self._checks:
             await check.check(request, ctx)
 
@@ -190,6 +197,14 @@ class ChatService:
             # Runs when the stream ends: normally, on error, or if the app disconnects.
             # We charge whatever usage the provider reported, so a broken stream is still paid for.
             await self._charge(ctx, handle.model.cost_inr(handle.usage), handle.usage)
+
+    async def _apply_prompt(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
+        name, version, variables = parse_prompt_ref(request.prompt)
+        if self._prompts is None:
+            raise InvalidRequestError("The prompt registry is not available.", code="prompt_registry_unavailable")
+        resolved = await self._prompts.resolve(ctx.auth.team_id, name, version)
+        apply_prompt(resolved, variables, request)
+        ctx.prompt_name, ctx.prompt_version = resolved.name, resolved.version
 
     def _plan(self, request: ChatCompletionRequest, ctx: RequestContext) -> RoutePlan:
         plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)

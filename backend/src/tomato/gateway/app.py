@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from tomato.gateway import eval_hooks, openai_routes
 from tomato.gateway.cache.embeddings import Embedder, GeminiEmbedder
 from tomato.gateway.cache.semantic import SemanticCache
+from tomato.gateway.prompts import PromptResolver
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
 from tomato.gateway.guardrails.checks import BlockedTopicCheck, PiiRedactionCheck
 from tomato.gateway.limits.budget import BudgetCheck, UsageMeter
@@ -73,6 +74,8 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
             app.state.embedder = embedder
         app.state.cache = (SemanticCache(app.state.redis, app.state.sessionmaker, app.state.embedder)
                            if settings.semantic_cache else None)
+        # Prompt registry (Step 11): the gateway only READS prompts; the control plane writes them.
+        app.state.prompts = PromptResolver(app.state.redis, app.state.sessionmaker)
         # Traces leave through an in-memory queue + background task: never on the request's time (Step 9).
         app.state.traces = TracePublisher(app.state.redis)
         await app.state.traces.start()

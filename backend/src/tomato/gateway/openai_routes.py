@@ -57,6 +57,7 @@ async def chat_completions(
                     "X-Request-Id": ctx.request_id,
                     **_debug_headers(handle.provider, handle.model.name, handle.plan, handle.attempts),
                     **_pii_header(ctx),
+                    **_prompt_header(ctx),
                     "X-Tomato-First-Chunk-Ms": f"{handle.first_chunk_ms:.0f}",
                     "Cache-Control": "no-cache",
                     "X-Accel-Buffering": "no",  # tell proxies (nginx etc.) not to hold chunks back
@@ -75,6 +76,7 @@ async def chat_completions(
     response.headers["X-Request-Id"] = ctx.request_id  # look the trace up by this id
     response.headers.update(_debug_headers(outcome.result.provider, outcome.model.name, outcome.plan, outcome.attempts))
     response.headers.update(_pii_header(ctx))
+    response.headers.update(_prompt_header(ctx))
     response.headers["X-Tomato-Provider-Latency-Ms"] = f"{outcome.result.latency_ms:.0f}"
     response.headers["X-Tomato-Cost-Inr"] = f"{outcome.cost_inr:.6f}"  # what this request cost the team
     if outcome.schema:
@@ -136,6 +138,11 @@ def _pii_header(ctx: RequestContext) -> dict[str, str]:
     if not ctx.pii_redacted:
         return {}
     return {"X-Tomato-Pii-Redacted": ", ".join(f"{k}={v}" for k, v in sorted(ctx.pii_redacted.items()))}
+
+
+def _prompt_header(ctx: RequestContext) -> dict[str, str]:
+    """Which registry prompt version answered, e.g. "refund-decision@v2"."""
+    return {"X-Tomato-Prompt": f"{ctx.prompt_name}@v{ctx.prompt_version}"} if ctx.prompt_name else {}
 
 
 @router.get("/cache/stats")

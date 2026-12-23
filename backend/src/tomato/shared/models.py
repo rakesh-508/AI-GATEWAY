@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -109,5 +109,60 @@ class Trace(Base):
     attempts: Mapped[list] = mapped_column(JSONB, default=list)
     pii_redacted: Mapped[dict] = mapped_column(JSONB, default=dict)
     schema_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    prompt_name: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Step 11
+    prompt_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     input_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
     output_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
+
+
+class Prompt(Base):
+    """A named prompt owned by one team, e.g. "refund-decision". Its text lives in PromptVersion rows.
+
+    live_version is the POINTER: which version the gateway uses when an app doesn't ask for one.
+    Promoting = moving this pointer. No code deploy.
+    """
+
+    __tablename__ = "prompts"
+    __table_args__ = (UniqueConstraint("team_id", "name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    live_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    versions: Mapped[list["PromptVersion"]] = relationship(
+        back_populates="prompt", cascade="all, delete-orphan", order_by="PromptVersion.version")
+
+
+class PromptVersion(Base):
+    """One version of a prompt. IMMUTABLE: a change is a new version, so old results stay explainable
+    ("v2 scored 82% last week" still means the exact v2 text) and versions can be cached forever."""
+
+    __tablename__ = "prompt_versions"
+    __table_args__ = (UniqueConstraint("prompt_id", "version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    prompt_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("prompts.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer)
+    messages: Mapped[list] = mapped_column(JSONB)       # [{"role": "system", "content": "... {{order_id}} ..."}]
+    variables: Mapped[list] = mapped_column(JSONB)      # ["order_id", ...] found in the messages
+    params: Mapped[dict] = mapped_column(JSONB, default=dict)  # defaults: temperature, max_tokens, response_format
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    prompt: Mapped[Prompt] = relationship(back_populates="versions")
+
+
+class PromptPromotion(Base):
+    """History of every promotion and rollback: who's live, since when, and why (an audit trail)."""
+
+    __tablename__ = "prompt_promotions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    prompt_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("prompts.id", ondelete="CASCADE"))
+    from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    to_version: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

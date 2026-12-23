@@ -68,6 +68,8 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
         "attempts": ctx.attempts,
         "pii_redacted": dict(ctx.pii_redacted),
         "schema_status": ctx.schema,
+        "prompt_name": ctx.prompt_name,
+        "prompt_version": ctx.prompt_version,
         "input_preview": safe_preview(_last_message_text(messages)),
         "output_preview": safe_preview(ctx.output_text),
     }

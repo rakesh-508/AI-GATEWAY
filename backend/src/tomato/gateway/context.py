@@ -46,6 +46,8 @@ class RequestContext:
     cache_opt_out: bool = False          # the app sent X-Tomato-Cache: off
     embed_ms: float = 0.0                # time spent getting the question's embedding (a provider call)
     output_text: str = ""                # the answer, for a short REDACTED preview
+    prompt_name: str | None = None       # registry prompt used (Step 11), e.g. "refund-decision"
+    prompt_version: int | None = None
 
     def elapsed_ms(self) -> float:
         return (time.perf_counter() - self.t0) * 1000

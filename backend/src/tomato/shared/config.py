@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Semantic cache (Step 10). Per-team on/off, threshold and TTL live on the team row.
     semantic_cache: bool = True            # master switch for the whole gateway
 
+    # Control plane (Step 11): admins send "Authorization: Bearer <ADMIN_TOKEN>". Empty = admin API locked.
+    admin_token: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:
