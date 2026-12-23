@@ -85,8 +85,8 @@ async def test_stream_handle_keeps_the_last_usage_total():
     fake.stream = gemini_like_stream
     catalog, registry, latency = ModelCatalog(DEFAULT_MODELS), ProviderRegistry([fake]), LatencyTracker()
     service = ChatService(Router(catalog, registry, build_policies(latency)), FallbackRunner(registry, BreakerRegistry(), latency))
-    auth = SimpleNamespace(routing_policy="cheapest")
-    handle = await service.open_stream(ChatCompletionRequest(model="groq/gpt-oss-20b", stream=True, **HELLO), auth=auth)
+    ctx = SimpleNamespace(auth=SimpleNamespace(routing_policy="cheapest", team_id=None), failing=frozenset())
+    handle = await service.open_stream(ChatCompletionRequest(model="groq/gpt-oss-20b", stream=True, **HELLO), ctx)
     async for _ in handle.chunks:
         pass
 

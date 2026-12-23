@@ -38,12 +38,28 @@ class InvalidRequestError(GatewayError):
     code = "invalid_request"
 
 
+class BlockedTopicError(InvalidRequestError):
+    """The user asked about a topic their team blocked. 400: sending it again won't help."""
+
+    code = "blocked_topic"
+
+    def __init__(self, topic: str):
+        super().__init__(f"This request is about a topic your team has blocked: '{topic}'.")
+        self.topic = topic
+
+
 class UpstreamProviderError(GatewayError):
     """The LLM provider failed (429, 5xx, timeout). 502 = "the server behind me failed"."""
 
     status_code = 502
     error_type = "upstream_error"
     code = "provider_error"
+
+
+class SchemaValidationError(UpstreamProviderError):
+    """The model's JSON broke the requested schema, even after one repair try."""
+
+    code = "schema_validation_failed"
 
 
 class RateLimitError(GatewayError):

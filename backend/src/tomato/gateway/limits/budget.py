@@ -24,7 +24,7 @@ from decimal import Decimal
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from tomato.gateway.auth import AuthContext
+from tomato.gateway.context import RequestContext
 from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import BudgetExceededError
 
@@ -75,7 +75,8 @@ class BudgetCheck:
     def __init__(self, meter: UsageMeter):
         self._meter = meter
 
-    async def check(self, request: ChatCompletionRequest, auth: AuthContext) -> None:
+    async def check(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
+        auth = ctx.auth
         if auth.budget_inr is None and auth.token_budget is None:
             return  # no limits set for this team
         try:

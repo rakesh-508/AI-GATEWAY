@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from tomato.gateway import eval_hooks, openai_routes
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
+from tomato.gateway.guardrails.checks import BlockedTopicCheck, PiiRedactionCheck
 from tomato.gateway.limits.budget import BudgetCheck, UsageMeter
 from tomato.gateway.limits.checks import RateLimitCheck
 from tomato.gateway.limits.rate_limiter import RateLimiter
@@ -53,7 +54,12 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         # Pre-call checks, in order (Chain of Responsibility).
         app.state.redis = create_redis(settings.redis_url)
         app.state.meter = UsageMeter(app.state.redis)
-        app.state.checks = [RateLimitCheck(RateLimiter(app.state.redis)), BudgetCheck(app.state.meter)]
+        app.state.checks = [
+            RateLimitCheck(RateLimiter(app.state.redis)),
+            BudgetCheck(app.state.meter),
+            BlockedTopicCheck(),  # before PII: topics must see the real words
+            PiiRedactionCheck(),  # last: everything after this (providers, traces) sees only redacted text
+        ]
         yield
         # Shutdown: close DB, Redis and provider connections cleanly.
         await app.state.redis.aclose()

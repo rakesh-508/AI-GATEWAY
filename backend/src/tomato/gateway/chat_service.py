@@ -17,13 +17,16 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from tomato.gateway.auth import AuthContext
+from tomato.gateway.context import RequestContext
 from tomato.gateway.catalog import ModelInfo
+from tomato.gateway.guardrails.schema import OutputSpec, answer_text, repair_messages
 from tomato.gateway.limits.budget import UsageMeter
 from tomato.gateway.limits.checks import PreCallCheck
 from tomato.gateway.providers.base import ChatResult, ProviderError, Usage
 from tomato.gateway.resilience.fallback import Attempt, FallbackRunner
 from tomato.gateway.routing.router import RoutePlan, Router
 from tomato.gateway.schemas import ChatCompletionRequest
+from tomato.shared.errors import SchemaValidationError
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ class ChatOutcome:
     result: ChatResult
     attempts: list[Attempt]
     cost_inr: Decimal = Decimal(0)
+    schema: str | None = None  # None (no JSON asked), "valid", or "repaired"
 
     @property
     def fell_back(self) -> bool:
@@ -72,36 +76,52 @@ class ChatService:
         self._checks = checks or []
         self._meter = meter
 
-    async def _run_checks(self, request: ChatCompletionRequest, auth: AuthContext) -> None:
+    async def _run_checks(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
         for check in self._checks:
-            await check.check(request, auth)
+            await check.check(request, ctx)
 
-    async def complete(
-        self, request: ChatCompletionRequest, auth: AuthContext, failing: frozenset[str] = frozenset()
-    ) -> ChatOutcome:
-        await self._run_checks(request, auth)
-        plan = self._router.plan(request.model, team_policy=auth.routing_policy)
-        model, result, attempts = await self._fallback.chat(plan.candidates, request.provider_payload(), failing)
+    async def complete(self, request: ChatCompletionRequest, ctx: RequestContext) -> ChatOutcome:
+        await self._run_checks(request, ctx)
+        plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        payload = request.provider_payload()
+        model, result, attempts = await self._fallback.chat(plan.candidates, payload, ctx.failing)
         cost = model.cost_inr(result.usage)  # the price of the model that REALLY answered
-        await self._charge(auth, cost, result.usage.total_tokens)
-        return ChatOutcome(model=model, plan=plan, result=result, attempts=attempts, cost_inr=cost)
+        await self._charge(ctx.auth, cost, result.usage.total_tokens)
 
-    async def open_stream(
-        self, request: ChatCompletionRequest, auth: AuthContext, failing: frozenset[str] = frozenset()
-    ) -> StreamHandle:
+        spec = OutputSpec.from_request(getattr(request, "response_format", None))
+        schema = None
+        if spec is not None:
+            problem = spec.problem(answer_text(result.body))
+            schema = "valid"
+            if problem:
+                # One repair try, same model first (it knows the task), then the usual fallbacks.
+                retry = {**payload, "messages": repair_messages(payload["messages"], answer_text(result.body), problem)}
+                order = [model] + [m for m in plan.candidates if m.name != model.name]
+                model, result, more = await self._fallback.chat(order, retry, ctx.failing)
+                attempts += more
+                repair_cost = model.cost_inr(result.usage)
+                await self._charge(ctx.auth, repair_cost, result.usage.total_tokens)  # both tries are paid for
+                cost += repair_cost
+                problem = spec.problem(answer_text(result.body))
+                if problem:
+                    raise SchemaValidationError(f"The model's answer did not match the requested JSON format after one repair try. {problem}")
+                schema = "repaired"
+        return ChatOutcome(model=model, plan=plan, result=result, attempts=attempts, cost_inr=cost, schema=schema)
+
+    async def open_stream(self, request: ChatCompletionRequest, ctx: RequestContext) -> StreamHandle:
         """Returns once a model has sent its FIRST chunk.
 
         Before that point we can still fall back to another model, and errors are still normal HTTP errors.
         After it, the "200 OK" goes out and we're committed to this model.
         """
-        await self._run_checks(request, auth)
-        plan = self._router.plan(request.model, team_policy=auth.routing_policy)
-        start = await self._fallback.open_stream(plan.candidates, request.provider_payload(), failing)
+        await self._run_checks(request, ctx)
+        plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        start = await self._fallback.open_stream(plan.candidates, request.provider_payload(), ctx.failing)
         handle = StreamHandle(
             model=start.model, plan=plan, provider=start.provider,
             attempts=start.attempts, first_chunk_ms=start.first_chunk_ms,
         )
-        handle.chunks = self._watch(handle, auth, start.first_chunk, start.rest)
+        handle.chunks = self._watch(handle, ctx.auth, start.first_chunk, start.rest)
         return handle
 
     async def _watch(self, handle: StreamHandle, auth: AuthContext, first: dict | None, rest: AsyncIterator[dict]):

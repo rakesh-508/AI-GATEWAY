@@ -14,7 +14,7 @@ from typing import Protocol
 
 from redis.exceptions import RedisError
 
-from tomato.gateway.auth import AuthContext
+from tomato.gateway.context import RequestContext
 from tomato.gateway.limits.rate_limiter import RateLimiter
 from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import RateLimitError
@@ -23,15 +23,17 @@ log = logging.getLogger(__name__)
 
 
 class PreCallCheck(Protocol):
-    async def check(self, request: ChatCompletionRequest, auth: AuthContext) -> None:
-        """Return normally to let the request continue; raise a GatewayError to stop it."""
+    async def check(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
+        """Return normally to let the request continue; raise a GatewayError to stop it.
+        A check may also change the request (e.g. PII redaction) or note facts on ctx."""
 
 
 class RateLimitCheck:
     def __init__(self, limiter: RateLimiter):
         self._limiter = limiter
 
-    async def check(self, request: ChatCompletionRequest, auth: AuthContext) -> None:
+    async def check(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
+        auth = ctx.auth
         try:
             decision = await self._limiter.check(str(auth.api_key_id), auth.rpm_limit)
         except RedisError:
