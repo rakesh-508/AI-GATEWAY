@@ -15,6 +15,8 @@ from tomato.shared.db import Base
 
 DEFAULT_RPM = 60
 DEFAULT_ROUTING_POLICY = "cheapest"
+DEFAULT_CACHE_THRESHOLD = 0.95  # measured on Gemini SEMANTIC_SIMILARITY embeddings, see docs/steps/10-semantic-cache.md
+DEFAULT_CACHE_TTL_S = 3600
 
 
 class Team(Base):
@@ -35,6 +37,11 @@ class Team(Base):
 
     # Which routing policy to use when the request says model="auto" (Step 5).
     routing_policy: Mapped[str] = mapped_column(String(20), default=DEFAULT_ROUTING_POLICY)
+
+    # Semantic cache settings (Step 10): on/off, how similar a question must be, how long answers live.
+    cache_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    cache_threshold: Mapped[float] = mapped_column(Float, default=DEFAULT_CACHE_THRESHOLD)
+    cache_ttl_s: Mapped[int] = mapped_column(Integer, default=DEFAULT_CACHE_TTL_S)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

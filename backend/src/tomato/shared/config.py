@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     breaker_failure_threshold: int = 3    # failures in a row that open a provider's circuit breaker
     breaker_cooldown_s: float = 30.0      # how long it stays open before one test call
 
+    # Semantic cache (Step 10). Per-team on/off, threshold and TTL live on the team row.
+    semantic_cache: bool = True            # master switch for the whole gateway
+
 
 @lru_cache
 def get_settings() -> Settings:

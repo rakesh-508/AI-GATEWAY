@@ -41,6 +41,10 @@ class RequestContext:
     first_chunk_ms: float | None = None  # time to the first chunk (stream)
     schema: str | None = None            # "valid" / "repaired" (Step 8)
     cache_hit: bool = False              # Step 10
+    cache_status: str | None = None      # "hit" / "miss" / "skip:<reason>", for the X-Tomato-Cache header
+    cache_similarity: float | None = None
+    cache_opt_out: bool = False          # the app sent X-Tomato-Cache: off
+    embed_ms: float = 0.0                # time spent getting the question's embedding (a provider call)
     output_text: str = ""                # the answer, for a short REDACTED preview
 
     def elapsed_ms(self) -> float:

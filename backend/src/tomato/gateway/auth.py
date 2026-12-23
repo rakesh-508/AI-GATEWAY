@@ -25,6 +25,9 @@ class AuthContext:
     token_budget: int | None
     blocked_topics: tuple[str, ...]
     routing_policy: str
+    cache_enabled: bool = True
+    cache_threshold: float = 0.95
+    cache_ttl_s: int = 3600
 
 
 class Authenticator:
@@ -49,6 +52,9 @@ class Authenticator:
             token_budget=team.token_budget,
             blocked_topics=tuple(team.blocked_topics or ()),
             routing_policy=team.routing_policy,
+            cache_enabled=team.cache_enabled,
+            cache_threshold=team.cache_threshold,
+            cache_ttl_s=team.cache_ttl_s,
         )
 
     @staticmethod

@@ -31,6 +31,7 @@ class RoutePlan:
 class Router:
     def __init__(self, catalog: ModelCatalog, registry: ProviderRegistry, policies: dict[str, RoutingPolicy]):
         self._catalog = catalog
+        self.catalog = catalog
         self._registry = registry
         self._policies = policies
 

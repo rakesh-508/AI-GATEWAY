@@ -14,6 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from tomato.gateway import eval_hooks, openai_routes
+from tomato.gateway.cache.embeddings import Embedder, GeminiEmbedder
+from tomato.gateway.cache.semantic import SemanticCache
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
 from tomato.gateway.guardrails.checks import BlockedTopicCheck, PiiRedactionCheck
 from tomato.gateway.limits.budget import BudgetCheck, UsageMeter
@@ -33,8 +35,9 @@ from tomato.shared.redis_client import create_redis
 from tomato.traces.publisher import TracePublisher
 
 
-def create_app(settings: Settings | None = None, *, registry: ProviderRegistry | None = None) -> FastAPI:
-    """registry: tests pass a registry of fake providers, so they never call the real APIs."""
+def create_app(settings: Settings | None = None, *, registry: ProviderRegistry | None = None,
+               embedder: Embedder | None = None) -> FastAPI:
+    """registry / embedder: tests pass fakes, so they never call the real APIs."""
     settings = settings or get_settings()
     _setup_logging(settings.log_level)
 
@@ -63,12 +66,23 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
             BlockedTopicCheck(),  # before PII: topics must see the real words
             PiiRedactionCheck(),  # last: everything after this (providers, traces) sees only redacted text
         ]
+        # Semantic cache (Step 10). Without a Gemini key there are no embeddings: exact matches only.
+        if embedder is None and registry is None and settings.gemini_api_key:
+            app.state.embedder = GeminiEmbedder(settings.gemini_api_key)
+        else:
+            app.state.embedder = embedder
+        app.state.cache = (SemanticCache(app.state.redis, app.state.sessionmaker, app.state.embedder)
+                           if settings.semantic_cache else None)
         # Traces leave through an in-memory queue + background task: never on the request's time (Step 9).
         app.state.traces = TracePublisher(app.state.redis)
         await app.state.traces.start()
         yield
         # Shutdown: send the last queued traces, then close DB, Redis and provider connections cleanly.
         await app.state.traces.stop()
+        if app.state.cache:
+            await app.state.cache.drain()
+        if hasattr(app.state.embedder, "aclose"):
+            await app.state.embedder.aclose()
         await app.state.redis.aclose()
         await app.state.registry.aclose()
         await engine.dispose()

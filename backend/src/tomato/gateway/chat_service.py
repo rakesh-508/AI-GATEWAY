@@ -12,12 +12,16 @@ SOLID: S (this class runs the request flow; FallbackRunner picks the next model;
        D (it receives the router and fallback runner from outside, so tests can pass fakes).
 """
 
+import time
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from tomato.gateway.context import RequestContext
 from tomato.gateway.catalog import ModelInfo
+from tomato.gateway.cache.policy import CacheKey, cache_key
+from tomato.gateway.cache.semantic import CacheHit, Lookup, SemanticCache
 from tomato.gateway.guardrails.schema import OutputSpec, answer_text, repair_messages
 from tomato.gateway.limits.budget import UsageMeter
 from tomato.gateway.limits.checks import PreCallCheck
@@ -28,6 +32,15 @@ from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import SchemaValidationError
 
 PREVIEW_CHARS = 500
+
+
+def _good_answer(body: dict) -> bool:
+    """Only cache complete, non-empty answers (not cut off by max_tokens, not a refusal by filter)."""
+    try:
+        choice = body["choices"][0]
+        return choice.get("finish_reason") == "stop" and bool((choice["message"].get("content") or "").strip())
+    except (KeyError, IndexError, TypeError):
+        return False
 
 
 @dataclass(frozen=True)
@@ -71,11 +84,13 @@ class ChatService:
         fallback: FallbackRunner,
         checks: list[PreCallCheck] | None = None,
         meter: UsageMeter | None = None,
+        cache: SemanticCache | None = None,
     ):
         self._router = router
         self._fallback = fallback
         self._checks = checks or []
         self._meter = meter
+        self._cache = cache
 
     async def _run_checks(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
         for check in self._checks:
@@ -84,6 +99,9 @@ class ChatService:
     async def complete(self, request: ChatCompletionRequest, ctx: RequestContext) -> ChatOutcome:
         await self._run_checks(request, ctx)
         plan = self._plan(request, ctx)
+        key, lookup = await self._cache_lookup(request, ctx)
+        if lookup and lookup.hit:
+            return self._from_cache(lookup.hit, plan, ctx)  # no LLM call, ₹0
         payload = request.provider_payload()
         model, result, attempts = await self._fallback.chat(plan.candidates, payload, ctx.failing)
         cost = model.cost_inr(result.usage)  # the price of the model that REALLY answered
@@ -109,7 +127,34 @@ class ChatService:
                     raise SchemaValidationError(f"The model's answer did not match the requested JSON format after one repair try. {problem}")
                 schema = "repaired"
         self._note_answer(ctx, model, result.provider, attempts, schema, answer_text(result.body))
+        if key and lookup and _good_answer(result.body):
+            self._cache.store_later(ctx.auth.team_id, key, lookup, model.name, result.body, ctx.auth.cache_ttl_s)
         return ChatOutcome(model=model, plan=plan, result=result, attempts=attempts, cost_inr=cost, schema=schema)
+
+    async def _cache_lookup(self, request: ChatCompletionRequest, ctx: RequestContext) -> tuple[CacheKey | None, Lookup | None]:
+        if self._cache is None or not ctx.auth.cache_enabled:
+            ctx.cache_status = "skip:disabled"
+            return None, None
+        key, reason = cache_key(request, ctx, opt_out=ctx.cache_opt_out)
+        if key is None:
+            ctx.cache_status = f"skip:{reason}"
+            await self._cache.count(ctx.auth.team_id, "skips")
+            return None, None
+        lookup = await self._cache.lookup(ctx.auth.team_id, key, ctx.auth.cache_threshold)
+        ctx.embed_ms = lookup.embed_ms
+        ctx.cache_status = "hit" if lookup.hit else "miss"
+        await self._cache.count(ctx.auth.team_id, "hits" if lookup.hit else "misses")
+        return key, lookup
+
+    def _from_cache(self, hit: CacheHit, plan: RoutePlan, ctx: RequestContext) -> ChatOutcome:
+        model = self._router.catalog.get(hit.model) or plan.candidates[0]
+        body = {**hit.response, "id": f"chatcmpl-cache-{uuid.uuid4().hex[:12]}", "created": int(time.time()),
+                # no provider tokens were used: accounting stays equal to what providers really billed
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+        result = ChatResult(provider="cache", model=hit.model, body=body, usage=Usage(), latency_ms=0.0)
+        ctx.cache_hit, ctx.cache_similarity, ctx.provider_ms = True, hit.similarity, 0.0
+        self._note_answer(ctx, model, "cache", [], None, answer_text(body))
+        return ChatOutcome(model=model, plan=plan, result=result, attempts=[], cost_inr=Decimal(0))
 
     async def open_stream(self, request: ChatCompletionRequest, ctx: RequestContext) -> StreamHandle:
         """Returns once a model has sent its FIRST chunk.

@@ -32,8 +32,10 @@ async def chat_completions(
     request: Request,
     response: Response,
     x_tomato_chaos: Annotated[str | None, Header(description="Test hook, e.g. fail-provider=groq")] = None,
+    x_tomato_cache: Annotated[str | None, Header(description="Send 'off' to skip the semantic cache")] = None,
 ) -> dict | StreamingResponse:
-    ctx = RequestContext(auth=auth, failing=parse_failing_providers(x_tomato_chaos))
+    ctx = RequestContext(auth=auth, failing=parse_failing_providers(x_tomato_chaos),
+                         cache_opt_out=(x_tomato_cache or "").strip().lower() == "off")
     requested_model = body.model
 
     def finish(status: int, error_code: str | None = None, error_message: str | None = None) -> None:
@@ -77,6 +79,10 @@ async def chat_completions(
     response.headers["X-Tomato-Cost-Inr"] = f"{outcome.cost_inr:.6f}"  # what this request cost the team
     if outcome.schema:
         response.headers["X-Tomato-Schema"] = outcome.schema  # "valid" or "repaired"
+    if ctx.cache_status:
+        response.headers["X-Tomato-Cache"] = ctx.cache_status  # hit / miss / skip:<reason>
+    if ctx.cache_similarity is not None:
+        response.headers["X-Tomato-Cache-Similarity"] = f"{ctx.cache_similarity:.4f}"
     answer = dict(outcome.result.body)
     answer["model"] = outcome.model.name  # report OUR model name, not the provider's internal one
     finish(200)
@@ -130,6 +136,15 @@ def _pii_header(ctx: RequestContext) -> dict[str, str]:
     if not ctx.pii_redacted:
         return {}
     return {"X-Tomato-Pii-Redacted": ", ".join(f"{k}={v}" for k, v in sorted(ctx.pii_redacted.items()))}
+
+
+@router.get("/cache/stats")
+async def cache_stats(auth: AuthDep, request: Request) -> dict:
+    """This team's semantic-cache hit rate: hits / (hits + misses). Skips (streams, tools…) don't count."""
+    cache = getattr(request.app.state, "cache", None)
+    if cache is None:
+        return {"hits": 0, "misses": 0, "skips": 0, "hit_rate": 0.0}
+    return await cache.stats(auth.team_id)
 
 
 @router.get("/models")

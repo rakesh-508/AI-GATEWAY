@@ -53,6 +53,8 @@ def settings(test_database_url: str) -> Settings:
     return Settings(
         _env_file=None, database_url=test_database_url, redis_url=TEST_REDIS_URL, enable_eval_hooks=True,
         retry_base_delay_s=0.0,  # don't really wait between retries in tests
+        semantic_cache=False,    # off by default, so repeated questions in other tests reach the provider;
+                                 # test_semantic_cache.py turns it on
     )
 
 

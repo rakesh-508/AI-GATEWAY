@@ -14,6 +14,7 @@ class FakeProvider(LLMProvider):
         self.fail_with = fail_with            # fail before answering (like a 429 or 500)
         self.fail_mid_stream: ProviderError | None = None  # fail after the first chunk was sent
         self.calls: list[tuple[dict, str]] = []  # every (payload, model) it received, for checking
+        self.finish_reason = "stop"
         self.replies: list[str] = []  # if set, chat() answers with these in order (then falls back to reply)
 
     async def chat(self, payload: dict, model: str) -> ChatResult:
@@ -24,7 +25,7 @@ class FakeProvider(LLMProvider):
             "id": "chatcmpl-fake",
             "object": "chat.completion",
             "model": model,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": self.replies.pop(0) if self.replies else self.reply}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": self.replies.pop(0) if self.replies else self.reply}, "finish_reason": self.finish_reason}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
         }
         return ChatResult(provider=self.name, model=model, body=body, usage=Usage(10, 5), latency_ms=12.0)
@@ -44,3 +45,33 @@ class FakeProvider(LLMProvider):
                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
         yield {"id": "chatcmpl-fake", "object": "chat.completion.chunk", "model": model, "choices": [],
                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14}}
+
+
+class FakeEmbedder:
+    """Embeddings for tests: hand-made vectors, so every similarity score is known exactly.
+
+    vectors maps a question to (angle in degrees from the base direction). cos(angle) = similarity
+    with the base question: 0° → 1.0, 11.5° → 0.98, 23° → 0.92. Unknown texts get their own direction.
+    """
+
+    name = "fake-embedder"
+
+    def __init__(self, angles: dict[str, float] | None = None):
+        self.angles = angles or {}
+        self.calls: list[str] = []
+        self.fail = False
+        self._unknown: dict[str, int] = {}
+
+    async def embed(self, text: str) -> list[float]:
+        import math
+        self.calls.append(text)
+        if self.fail:
+            raise RuntimeError("embedder down")
+        vector = [0.0] * 768
+        if text in self.angles:
+            a = math.radians(self.angles[text])
+            vector[0], vector[1] = math.cos(a), math.sin(a)
+        else:
+            slot = self._unknown.setdefault(text, 2 + len(self._unknown))  # orthogonal: similarity 0
+            vector[slot] = 1.0
+        return vector

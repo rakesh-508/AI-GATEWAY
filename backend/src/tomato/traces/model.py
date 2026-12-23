@@ -60,7 +60,8 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
         "latency_ms": round(latency_ms, 2),
         "provider_ms": round(provider_ms, 2) if provider_ms is not None else None,
         # gateway overhead = our own time (G2 load test). For streams we know time-to-first-chunk only.
-        "overhead_ms": round(max(0.0, latency_ms - provider_ms), 2) if provider_ms is not None else None,
+        # (the embedding call for the cache is provider time too, so it's not counted as overhead)
+        "overhead_ms": round(max(0.0, latency_ms - provider_ms - ctx.embed_ms), 2) if provider_ms is not None else None,
         "first_chunk_ms": round(ctx.first_chunk_ms, 2) if ctx.first_chunk_ms is not None else None,
         "cache_hit": ctx.cache_hit,
         "fallback": len(ctx.attempts) > 1,
