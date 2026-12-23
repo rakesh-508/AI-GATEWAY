@@ -70,6 +70,7 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
         "schema_status": ctx.schema,
         "prompt_name": ctx.prompt_name,
         "prompt_version": ctx.prompt_version,
+        "session_id": ctx.session_id,
         "input_preview": safe_preview(_last_message_text(messages)),
         "output_preview": safe_preview(ctx.output_text),
     }

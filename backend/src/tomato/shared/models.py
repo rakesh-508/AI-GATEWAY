@@ -111,6 +111,7 @@ class Trace(Base):
     schema_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     prompt_name: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Step 11
     prompt_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # Step 13: groups an agent's calls
     input_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
     output_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
 

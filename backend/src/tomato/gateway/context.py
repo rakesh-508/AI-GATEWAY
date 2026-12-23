@@ -49,6 +49,7 @@ class RequestContext:
     output_text: str = ""                # the answer, for a short REDACTED preview
     prompt_name: str | None = None       # registry prompt used (Step 11), e.g. "refund-decision"
     prompt_version: int | None = None
+    session_id: str | None = None        # X-Tomato-Session: groups the calls of one agent conversation
 
     def elapsed_ms(self) -> float:
         return (time.perf_counter() - self.t0) * 1000
