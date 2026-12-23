@@ -1,14 +1,15 @@
 """ChatService: the steps of one chat request, separate from HTTP.
 
-    1. find the model on the menu (catalog)
-    2. find its provider's adapter (registry)
+    1. ask the router for a plan (an ordered list of models)
+    2. find the first model's provider adapter (registry)
     3. call the adapter (normal or streaming)
+    4. record how long it took (feeds the "fastest" policy)
 
-Later steps add their work here, in order: routing (5), fallbacks (6), budgets (7),
-guardrails (8), traces (9), cache (10). The endpoint stays small and only does HTTP.
+Later steps add their work here, in order: fallbacks (6), budgets (7), guardrails (8),
+traces (9), cache (10). The endpoint stays small and only does HTTP.
 
 SOLID: S (this class runs the request flow; the endpoint handles HTTP; adapters talk to providers),
-       D (it receives the catalog and registry from outside, so tests can pass fakes).
+       D (it receives the router, registry and latency tracker from outside, so tests can pass fakes).
 """
 
 import time
@@ -16,19 +17,19 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from tomato.gateway.auth import AuthContext
-from tomato.gateway.catalog import ModelCatalog, ModelInfo
+from tomato.gateway.catalog import ModelInfo
 from tomato.gateway.providers.base import ChatResult, LLMProvider, ProviderError, Usage
 from tomato.gateway.providers.registry import ProviderRegistry
+from tomato.gateway.routing.latency import LatencyTracker
+from tomato.gateway.routing.router import RoutePlan, Router
 from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import GatewayError, InvalidRequestError, UpstreamProviderError
-
-# Until Step 5 adds routing policies, unknown model names (including "auto") use this one.
-FALLBACK_MODEL_NAME = "groq/gpt-oss-20b"
 
 
 @dataclass(frozen=True)
 class ChatOutcome:
     model: ModelInfo
+    plan: RoutePlan
     result: ChatResult
 
 
@@ -41,6 +42,7 @@ class StreamHandle:
     """
 
     model: ModelInfo
+    plan: RoutePlan
     provider: str
     chunks: AsyncIterator[dict]
     usage: Usage = field(default_factory=Usage)
@@ -48,17 +50,19 @@ class StreamHandle:
 
 
 class ChatService:
-    def __init__(self, catalog: ModelCatalog, registry: ProviderRegistry):
-        self._catalog = catalog
+    def __init__(self, router: Router, registry: ProviderRegistry, latency: LatencyTracker):
+        self._router = router
         self._registry = registry
+        self._latency = latency
 
     async def complete(self, request: ChatCompletionRequest, auth: AuthContext) -> ChatOutcome:
-        model, provider = self._pick(request)
+        plan, model, provider = self._pick(request, auth)
         try:
             result = await provider.chat(request.provider_payload(), model.provider_model)
         except ProviderError as error:
             raise self._to_gateway_error(error) from error
-        return ChatOutcome(model=model, result=result)
+        self._latency.record(model.name, result.latency_ms)
+        return ChatOutcome(model=model, plan=plan, result=result)
 
     async def open_stream(self, request: ChatCompletionRequest, auth: AuthContext) -> StreamHandle:
         """Start a stream and wait for its FIRST chunk before returning.
@@ -68,7 +72,7 @@ class ChatService:
         still produces a proper HTTP error. In Step 6 this is also the point where we can
         still switch to another provider. After the first chunk, we're committed.
         """
-        model, provider = self._pick(request)
+        plan, model, provider = self._pick(request, auth)
         started = time.perf_counter()
         upstream = provider.stream(request.provider_payload(), model.provider_model)
         try:
@@ -78,7 +82,7 @@ class ChatService:
         except ProviderError as error:
             raise self._to_gateway_error(error) from error
 
-        handle = StreamHandle(model=model, provider=provider.name, chunks=upstream)
+        handle = StreamHandle(model=model, plan=plan, provider=provider.name, chunks=upstream)
         handle.first_chunk_ms = (time.perf_counter() - started) * 1000
         handle.chunks = self._watch(handle, first, upstream)
         return handle
@@ -98,15 +102,10 @@ class ChatService:
         if usage:
             handle.usage = Usage(int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
 
-    def _pick(self, request: ChatCompletionRequest) -> tuple[ModelInfo, LLMProvider]:
-        model = self._catalog.get(request.model)
-        if model is None:
-            # Brief: an unknown model name routes by the team's policy. Step 5 replaces this line.
-            model = self._catalog.get(FALLBACK_MODEL_NAME)
-        provider = self._registry.get(model.provider)
-        if provider is None:
-            raise UpstreamProviderError(f"Provider '{model.provider}' is not configured on this gateway.")
-        return model, provider
+    def _pick(self, request: ChatCompletionRequest, auth: AuthContext) -> tuple[RoutePlan, ModelInfo, LLMProvider]:
+        plan = self._router.plan(request.model, team_policy=auth.routing_policy)
+        model = plan.candidates[0]  # Step 6: try the next candidates when this one fails
+        return plan, model, self._registry.get(model.provider)
 
     @staticmethod
     def _to_gateway_error(error: ProviderError) -> GatewayError:

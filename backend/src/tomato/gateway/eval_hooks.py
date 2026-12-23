@@ -10,7 +10,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from tomato.gateway.deps import SessionDep, get_team_service
@@ -45,3 +45,13 @@ async def create_eval_team(
     # This endpoint is the transaction boundary: it decides the work is complete and commits.
     await session.commit()
     return EvalTeamResponse(api_key=created.api_key)
+
+
+class EvalProvidersResponse(BaseModel):
+    providers: list[str]
+
+
+@router.get("/providers", response_model=EvalProvidersResponse)
+async def list_eval_providers(request: Request) -> EvalProvidersResponse:
+    """The provider names the chaos header accepts: X-Tomato-Chaos: fail-provider=<name> (Step 6)."""
+    return EvalProvidersResponse(providers=request.app.state.registry.names())

@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from tomato.gateway.chat_service import StreamHandle
 from tomato.gateway.deps import AuthDep, ChatServiceDep
 from tomato.gateway.providers.base import ProviderError
+from tomato.gateway.routing.router import RoutePlan
 from tomato.gateway.schemas import ChatCompletionRequest
 
 router = APIRouter(prefix="/v1", tags=["openai-compatible"])
@@ -24,7 +25,7 @@ async def chat_completions(
             _sse(handle, client_wants_usage=body.wants_stream_usage()),
             media_type="text/event-stream",
             headers={
-                **_debug_headers(handle.provider, handle.model.name),
+                **_debug_headers(handle.provider, handle.model.name, handle.plan),
                 "X-Tomato-First-Chunk-Ms": f"{handle.first_chunk_ms:.0f}",
                 "Cache-Control": "no-cache",
                 "X-Accel-Buffering": "no",  # tell proxies (nginx etc.) not to hold chunks back
@@ -32,7 +33,7 @@ async def chat_completions(
         )
 
     outcome = await chat.complete(body, auth)
-    response.headers.update(_debug_headers(outcome.result.provider, outcome.model.name))
+    response.headers.update(_debug_headers(outcome.result.provider, outcome.model.name, outcome.plan))
     response.headers["X-Tomato-Provider-Latency-Ms"] = f"{outcome.result.latency_ms:.0f}"
     answer = dict(outcome.result.body)
     answer["model"] = outcome.model.name  # report OUR model name, not the provider's internal one
@@ -60,9 +61,14 @@ async def _sse(handle: StreamHandle, *, client_wants_usage: bool) -> AsyncIterat
     yield "data: [DONE]\n\n"
 
 
-def _debug_headers(provider: str, model_name: str) -> dict[str, str]:
-    """Which provider and model really answered."""
-    return {"X-Tomato-Provider": provider, "X-Tomato-Model": model_name}
+def _debug_headers(provider: str, model_name: str, plan: RoutePlan) -> dict[str, str]:
+    """Which provider and model really answered, and how the gateway chose it."""
+    return {
+        "X-Tomato-Provider": provider,
+        "X-Tomato-Model": model_name,
+        "X-Tomato-Policy": plan.policy,
+        "X-Tomato-Routed": "true" if plan.routed else "false",  # true = the gateway picked the model
+    }
 
 
 @router.get("/models")

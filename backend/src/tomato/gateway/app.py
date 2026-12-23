@@ -15,6 +15,9 @@ from fastapi.responses import JSONResponse
 from tomato.gateway import eval_hooks, openai_routes
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
 from tomato.gateway.providers.registry import ProviderRegistry, build_registry
+from tomato.gateway.routing.latency import LatencyTracker
+from tomato.gateway.routing.policies import build_policies
+from tomato.gateway.routing.router import Router
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.errors import GatewayError
@@ -31,6 +34,8 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         app.state.sessionmaker = create_sessionmaker(engine)
         app.state.registry = registry or build_registry(settings)
         app.state.catalog = ModelCatalog(DEFAULT_MODELS)
+        app.state.latency = LatencyTracker()
+        app.state.router = Router(app.state.catalog, app.state.registry, build_policies(app.state.latency))
         yield
         # Shutdown: close DB and provider connections cleanly.
         await app.state.registry.aclose()

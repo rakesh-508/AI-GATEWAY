@@ -13,7 +13,7 @@ def test_chat_goes_to_the_right_provider(client, api_key, fake_providers):
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"] == "hello from fake gemini"
     # the adapter received the provider's REAL model name, not ours
-    assert fake_providers["gemini"].calls[0][1] == "gemini-flash-lite-latest"
+    assert fake_providers["gemini"].calls[0][1] == "gemini-3.5-flash-lite"
     assert fake_providers["groq"].calls == []
 
 

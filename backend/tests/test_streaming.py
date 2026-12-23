@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 from tomato.gateway.providers.base import ProviderError
 
@@ -68,6 +69,9 @@ async def test_stream_handle_keeps_the_last_usage_total():
     from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
     from tomato.gateway.chat_service import ChatService
     from tomato.gateway.providers.registry import ProviderRegistry
+    from tomato.gateway.routing.latency import LatencyTracker
+    from tomato.gateway.routing.policies import build_policies
+    from tomato.gateway.routing.router import Router
     from tomato.gateway.schemas import ChatCompletionRequest
 
     fake = FakeProvider("groq")
@@ -77,8 +81,10 @@ async def test_stream_handle_keeps_the_last_usage_total():
             yield {"choices": [{"index": 0, "delta": {"content": "x"}}], "usage": {"prompt_tokens": 10, "completion_tokens": total}}
 
     fake.stream = gemini_like_stream
-    service = ChatService(ModelCatalog(DEFAULT_MODELS), ProviderRegistry([fake]))
-    handle = await service.open_stream(ChatCompletionRequest(model="groq/gpt-oss-20b", stream=True, **HELLO), auth=None)
+    catalog, registry, latency = ModelCatalog(DEFAULT_MODELS), ProviderRegistry([fake]), LatencyTracker()
+    service = ChatService(Router(catalog, registry, build_policies(latency)), registry, latency)
+    auth = SimpleNamespace(routing_policy="cheapest")
+    handle = await service.open_stream(ChatCompletionRequest(model="groq/gpt-oss-20b", stream=True, **HELLO), auth=auth)
     async for _ in handle.chunks:
         pass
 

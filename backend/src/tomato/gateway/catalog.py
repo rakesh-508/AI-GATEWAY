@@ -5,9 +5,16 @@ and rough quality and speed scores.
 - Step 5 (routing) uses quality, speed and price to pick a model for model="auto".
 - Step 7 (budgets) uses price to turn token counts into ₹.
 
-Prices are APPROXIMATE list prices in USD per 1 million tokens, converted at USD_TO_INR.
-TODO before submitting: check them against groq.com/pricing and ai.google.dev/pricing.
-We use free tiers while developing, but we still track what the traffic *would* cost.
+Where the numbers come from:
+- Prices: official list prices, USD per 1 million tokens, checked 23 Dec 2026 at
+    Groq:   https://console.groq.com/docs/models
+    Gemini: https://aistudio.google.com/docs/pricing  (paid tier, Standard; output includes thinking tokens)
+  NOTE: Google lists gemini-3.8-flash at $0.75 / $3.75 "through December 31, 2026", then $1.50 / $7.50.
+  We use free tiers while developing, but we still track what the traffic *would* cost.
+- USD_TO_INR: an approximate exchange rate (config, not live).
+- quality: OUR estimate (bigger model = better), not measured. Step 12 (evals) replaces it with measured accuracy.
+- typical_latency_ms: from our own test calls on 23 Dec. Only a starting guess: the "fastest" policy
+  uses live measured latency once real requests have run.
 """
 
 from dataclasses import dataclass
@@ -40,13 +47,13 @@ class ModelInfo:
 
 DEFAULT_MODELS = [
     ModelInfo("groq/gpt-oss-20b", "groq", "openai/gpt-oss-20b",
-              Decimal("0.075"), Decimal("0.30"), quality=6, typical_latency_ms=600),
+              Decimal("0.17"), Decimal("0.36"), quality=6, typical_latency_ms=600),
     ModelInfo("groq/gpt-oss-120b", "groq", "openai/gpt-oss-120b",
-              Decimal("0.15"), Decimal("0.60"), quality=8, typical_latency_ms=800),
-    ModelInfo("gemini/flash-lite", "gemini", "gemini-flash-lite-latest",
-              Decimal("0.10"), Decimal("0.40"), quality=6, typical_latency_ms=1500),
-    ModelInfo("gemini/flash", "gemini", "gemini-3.5-flash",
-              Decimal("0.30"), Decimal("2.50"), quality=9, typical_latency_ms=8000),
+              Decimal("0.33"), Decimal("0.71"), quality=8, typical_latency_ms=800),
+    ModelInfo("gemini/flash-lite", "gemini", "gemini-3.5-flash-lite",
+              Decimal("0.30"), Decimal("2.50"), quality=6, typical_latency_ms=2500),
+    ModelInfo("gemini/flash", "gemini", "gemini-3.8-flash",
+              Decimal("0.75"), Decimal("3.75"), quality=9, typical_latency_ms=20000),
 ]
 
 
