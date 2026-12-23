@@ -12,6 +12,7 @@ class GatewayError(Exception):
     status_code: int = 500
     error_type: str = "server_error"
     code: str = "internal_error"
+    headers: dict[str, str] = {}  # extra HTTP headers to send with the error (e.g. Retry-After)
 
     def __init__(self, message: str, *, code: str | None = None):
         super().__init__(message)
@@ -43,3 +44,27 @@ class UpstreamProviderError(GatewayError):
     status_code = 502
     error_type = "upstream_error"
     code = "provider_error"
+
+
+class RateLimitError(GatewayError):
+    """Too many requests for this key. Retry-After tells the caller when to try again."""
+
+    status_code = 429
+    error_type = "rate_limit_error"
+    code = "rate_limit_exceeded"
+
+    def __init__(self, message: str, *, retry_after_s: int, limit: int):
+        super().__init__(message)
+        self.headers = {
+            "Retry-After": str(retry_after_s),
+            "X-RateLimit-Limit": str(limit),
+            "X-RateLimit-Remaining": "0",
+        }
+
+
+class BudgetExceededError(GatewayError):
+    """The team has used up its monthly ₹ or token budget. Same status and type as OpenAI's quota error."""
+
+    status_code = 429
+    error_type = "insufficient_quota"
+    code = "budget_exceeded"

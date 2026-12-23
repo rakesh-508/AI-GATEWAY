@@ -20,11 +20,13 @@ from tests.fakes import FakeProvider
 from tomato.gateway.app import create_app
 from tomato.gateway.providers.registry import ProviderRegistry
 from tomato.shared.config import Settings
+from tomato.shared.redis_client import create_redis
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ADMIN_DB_URL = os.getenv("TEST_ADMIN_DATABASE_URL", "postgresql://tomato:tomato@localhost:5433/tomato")
 TEST_DB_NAME = "tomato_test"
 TEST_DB_URL = ADMIN_DB_URL.rsplit("/", 1)[0] + "/" + TEST_DB_NAME
+TEST_REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")  # db 15: separate from dev data (db 0)
 
 
 async def _recreate_test_database() -> None:
@@ -49,7 +51,7 @@ def test_database_url() -> str:
 def settings(test_database_url: str) -> Settings:
     # _env_file=None: ignore your real .env, so tests don't depend on your keys or settings.
     return Settings(
-        _env_file=None, database_url=test_database_url, enable_eval_hooks=True,
+        _env_file=None, database_url=test_database_url, redis_url=TEST_REDIS_URL, enable_eval_hooks=True,
         retry_base_delay_s=0.0,  # don't really wait between retries in tests
     )
 
@@ -61,8 +63,17 @@ def fake_providers() -> dict[str, FakeProvider]:
             "gemini": FakeProvider("gemini", reply="hello from fake gemini")}
 
 
+def _flush_test_redis() -> None:
+    async def _run():
+        redis = create_redis(TEST_REDIS_URL)
+        await redis.flushdb()
+        await redis.aclose()
+    asyncio.run(_run())
+
+
 @pytest.fixture
 def client(settings: Settings, fake_providers: dict[str, FakeProvider]):
+    _flush_test_redis()  # every test starts with empty rate-limit and budget counters
     # "with" runs the app's startup and shutdown (opens and closes the DB connection pool).
     registry = ProviderRegistry(list(fake_providers.values()))
     with TestClient(create_app(settings, registry=registry)) as test_client:

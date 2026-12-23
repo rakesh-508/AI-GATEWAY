@@ -45,6 +45,7 @@ async def chat_completions(
     outcome = await chat.complete(body, auth, failing)
     response.headers.update(_debug_headers(outcome.result.provider, outcome.model.name, outcome.plan, outcome.attempts))
     response.headers["X-Tomato-Provider-Latency-Ms"] = f"{outcome.result.latency_ms:.0f}"
+    response.headers["X-Tomato-Cost-Inr"] = f"{outcome.cost_inr:.6f}"  # what this request cost the team
     answer = dict(outcome.result.body)
     answer["model"] = outcome.model.name  # report OUR model name, not the provider's internal one
     return answer

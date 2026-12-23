@@ -14,6 +14,9 @@ from fastapi.responses import JSONResponse
 
 from tomato.gateway import eval_hooks, openai_routes
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
+from tomato.gateway.limits.budget import BudgetCheck, UsageMeter
+from tomato.gateway.limits.checks import RateLimitCheck
+from tomato.gateway.limits.rate_limiter import RateLimiter
 from tomato.gateway.providers.registry import ProviderRegistry, build_registry
 from tomato.gateway.resilience.circuit_breaker import BreakerRegistry
 from tomato.gateway.resilience.fallback import FallbackRunner
@@ -24,6 +27,7 @@ from tomato.gateway.routing.router import Router
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.errors import GatewayError
+from tomato.shared.redis_client import create_redis
 
 
 def create_app(settings: Settings | None = None, *, registry: ProviderRegistry | None = None) -> FastAPI:
@@ -46,8 +50,13 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         app.state.latency = LatencyTracker()
         app.state.router = Router(app.state.catalog, app.state.registry, build_policies(app.state.latency))
         app.state.fallback = FallbackRunner(app.state.registry, app.state.breakers, app.state.latency)
+        # Pre-call checks, in order (Chain of Responsibility).
+        app.state.redis = create_redis(settings.redis_url)
+        app.state.meter = UsageMeter(app.state.redis)
+        app.state.checks = [RateLimitCheck(RateLimiter(app.state.redis)), BudgetCheck(app.state.meter)]
         yield
-        # Shutdown: close DB and provider connections cleanly.
+        # Shutdown: close DB, Redis and provider connections cleanly.
+        await app.state.redis.aclose()
         await app.state.registry.aclose()
         await engine.dispose()
 
@@ -56,7 +65,7 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
 
     @app.exception_handler(GatewayError)
     async def handle_gateway_error(request: Request, exc: GatewayError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content=exc.to_body())
+        return JSONResponse(status_code=exc.status_code, content=exc.to_body(), headers=exc.headers)
 
     @app.get("/healthz", tags=["ops"])
     async def healthz(request: Request) -> dict:

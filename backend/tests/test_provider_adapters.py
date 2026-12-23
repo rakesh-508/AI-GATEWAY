@@ -86,3 +86,26 @@ async def test_timeout_is_retryable():
 
     assert caught.value.kind == "timeout"
     assert caught.value.retryable is True
+
+
+def test_usage_counts_gemini_hidden_thinking_tokens_as_output():
+    from tomato.gateway.providers.base import Usage
+
+    gemini = Usage.from_openai({"prompt_tokens": 31, "completion_tokens": 12, "total_tokens": 288})
+    groq = Usage.from_openai({"prompt_tokens": 98, "completion_tokens": 133, "total_tokens": 231,
+                              "completion_tokens_details": {"reasoning_tokens": 116}})
+
+    assert (gemini.prompt_tokens, gemini.completion_tokens) == (31, 257)  # 12 visible + 245 thinking
+    assert (groq.prompt_tokens, groq.completion_tokens) == (98, 133)      # thinking already inside 133
+    assert Usage.from_openai(None) == Usage(0, 0)
+    assert Usage.from_openai({"prompt_tokens": 5, "completion_tokens": 2}) == Usage(5, 2)  # no total given
+
+
+async def test_chat_result_usage_includes_gemini_thinking():
+    body = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "3h 25m"}}],
+            "usage": {"prompt_tokens": 31, "completion_tokens": 12, "total_tokens": 288}}
+    provider = provider_with(GeminiProvider, lambda r: httpx.Response(200, json=body))
+
+    result = await provider.chat({"messages": []}, "m")
+
+    assert result.usage.completion_tokens == 257

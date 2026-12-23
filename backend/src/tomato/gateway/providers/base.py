@@ -19,11 +19,29 @@ class Usage:
     """Token counts as reported by the provider. Used for cost (₹) and budgets in Step 7."""
 
     prompt_tokens: int = 0
-    completion_tokens: int = 0
+    completion_tokens: int = 0  # ALL billed output tokens, including hidden "thinking" tokens
 
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+    @classmethod
+    def from_openai(cls, usage: dict | None) -> "Usage":
+        """Read an OpenAI-format usage object, counting hidden thinking tokens as output.
+
+        Providers report thinking ("reasoning") tokens differently:
+            Groq:   completion_tokens already INCLUDES them (completion_tokens_details.reasoning_tokens is a part of it)
+            Gemini: completion_tokens EXCLUDES them; they appear only in total_tokens
+                    e.g. prompt 31 + completion 12, but total 288 → 245 thinking tokens
+        Both bill thinking at the output price. So anything in total_tokens beyond prompt + completion
+        is counted as output; otherwise budgets would undercharge Gemini, here by about 20×.
+        """
+        usage = usage or {}
+        prompt = int(usage.get("prompt_tokens") or 0)
+        completion = int(usage.get("completion_tokens") or 0)
+        total = int(usage.get("total_tokens") or 0)
+        hidden = max(0, total - prompt - completion)
+        return cls(prompt_tokens=prompt, completion_tokens=completion + hidden)
 
 
 @dataclass(frozen=True)

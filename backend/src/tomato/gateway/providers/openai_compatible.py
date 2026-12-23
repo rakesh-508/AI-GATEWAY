@@ -106,8 +106,4 @@ class OpenAICompatibleProvider(LLMProvider):
 
     @staticmethod
     def _parse_usage(data: dict) -> Usage:
-        usage = data.get("usage") or {}
-        return Usage(
-            prompt_tokens=int(usage.get("prompt_tokens") or 0),
-            completion_tokens=int(usage.get("completion_tokens") or 0),
-        )
+        return Usage.from_openai(data.get("usage"))
