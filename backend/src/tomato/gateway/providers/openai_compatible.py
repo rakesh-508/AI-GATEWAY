@@ -6,9 +6,13 @@ Pattern: Template Method. chat() fixes the steps, always in this order:
     3. _error_from_response, on failure → turn the provider's error into a ProviderError
     4. _parse_usage       → read the token counts
 Subclasses (GroqProvider, GeminiProvider) override only the small steps where their provider differs.
+
+stream() follows the same steps, but reads the answer piece by piece (Server-Sent Events).
 """
 
+import json
 import time
+from collections.abc import AsyncIterator
 
 import httpx
 
@@ -44,6 +48,32 @@ class OpenAICompatibleProvider(LLMProvider):
 
         data = response.json()
         return ChatResult(provider=self.name, model=model, body=data, usage=self._parse_usage(data), latency_ms=latency_ms)
+
+    async def stream(self, payload: dict, model: str) -> AsyncIterator[dict]:
+        body = self._prepare_payload(payload, model)
+        body["stream"] = True
+        # Always ask for token usage at the end of the stream. Gemini leaves it out otherwise,
+        # and budgets (Step 7) can't charge a request with no token count.
+        body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
+
+        try:
+            async with self._client.stream("POST", "/chat/completions", json=body) as response:
+                if response.status_code >= 400:
+                    await response.aread()  # read the error body, so we can show the provider's message
+                    raise self._error_from_response(response)
+
+                # SSE format: lines like  "data: {...json...}"  and a final  "data: [DONE]"
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue  # blank lines separate events; ": ..." lines are comments/keep-alives
+                    data = line[len("data:"):].strip()
+                    if data == "[DONE]":
+                        return
+                    yield json.loads(data)
+        except httpx.TimeoutException as exc:
+            raise ProviderError(self.name, "Stream timed out", status_code=None, retryable=True, kind="timeout") from exc
+        except httpx.TransportError as exc:
+            raise ProviderError(self.name, f"Network error: {exc}", status_code=None, retryable=True, kind="network") from exc
 
     async def aclose(self) -> None:
         await self._client.aclose()

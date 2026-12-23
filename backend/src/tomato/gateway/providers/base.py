@@ -10,6 +10,7 @@ SOLID:
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 
@@ -61,6 +62,13 @@ class LLMProvider(ABC):
     @abstractmethod
     async def chat(self, payload: dict, model: str) -> ChatResult:
         """Send one chat request (OpenAI format) to this provider's `model` and return the result."""
+
+    @abstractmethod
+    def stream(self, payload: dict, model: str) -> AsyncIterator[dict]:
+        """Send a streaming chat request. Yields each chunk (OpenAI chunk format) as it arrives.
+
+        Must raise ProviderError for failures, like chat(). The last chunks include `usage`.
+        """
 
     async def aclose(self) -> None:
         """Release network connections when the app shuts down."""

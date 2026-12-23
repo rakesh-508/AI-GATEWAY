@@ -78,3 +78,19 @@ def test_models_list_shows_the_menu(client, api_key):
     ids = [m["id"] for m in client.get("/v1/models", headers=auth(api_key)).json()["data"]]
 
     assert "groq/gpt-oss-20b" in ids and "gemini/flash" in ids
+
+
+def test_tool_call_conversation_is_passed_through_unchanged(client, api_key, fake_providers):
+    """Turn 2 of a tool call: the assistant's tool_calls and our tool result must reach the provider as-is."""
+    messages = [
+        {"role": "user", "content": "Status of order 123?"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call_1", "type": "function", "function": {"name": "get_order", "arguments": '{"order_id":"123"}'}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": '{"status":"delivered"}'},
+    ]
+
+    client.post("/v1/chat/completions", headers=auth(api_key), json={"model": "groq/gpt-oss-20b", "messages": messages})
+
+    sent = fake_providers["groq"].calls[0][0]["messages"]
+    assert sent[1]["tool_calls"][0]["function"]["name"] == "get_order"
+    assert sent[2] == {"role": "tool", "tool_call_id": "call_1", "content": '{"status":"delivered"}'}
