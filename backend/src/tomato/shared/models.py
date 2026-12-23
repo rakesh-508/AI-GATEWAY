@@ -166,3 +166,77 @@ class PromptPromotion(Base):
     to_version: Mapped[int] = mapped_column(Integer)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EvalDataset(Base):
+    """A set of test cases for one team: inputs (prompt variables) + what a correct answer looks like.
+
+    scorer says how to grade an answer against `expected`, e.g. {"type": "contains"} (see evals/scoring.py).
+    """
+
+    __tablename__ = "eval_datasets"
+    __table_args__ = (UniqueConstraint("team_id", "name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scorer: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    cases: Mapped[list["EvalCase"]] = relationship(
+        back_populates="dataset", cascade="all, delete-orphan", order_by="EvalCase.position")
+
+
+class EvalCase(Base):
+    __tablename__ = "eval_cases"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("eval_datasets.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    variables: Mapped[dict] = mapped_column(JSONB)     # {"order_id": "1042", "complaint": "food arrived cold"}
+    expected: Mapped[str] = mapped_column(Text)        # "APPROVE"
+
+    dataset: Mapped[EvalDataset] = relationship(back_populates="cases")
+
+
+class EvalRun(Base):
+    """One comparison job: prompt versions × models × every case. A background worker executes it.
+
+    status: queued → running → done | failed.   summary: the comparison table, filled at the end.
+    """
+
+    __tablename__ = "eval_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    prompt_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("prompts.id", ondelete="CASCADE"))
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("eval_datasets.id", ondelete="CASCADE"))
+    versions: Mapped[list] = mapped_column(JSONB)      # [1, 2]
+    models: Mapped[list] = mapped_column(JSONB)        # ["groq/gpt-oss-20b", "gemini/flash-lite"]
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    api_key_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)  # the run's temporary key (revoked at the end)
+    summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EvalResult(Base):
+    """One answer: one case × one prompt version × one model."""
+
+    __tablename__ = "eval_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("eval_runs.id", ondelete="CASCADE"))
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("eval_cases.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer)
+    model: Mapped[str] = mapped_column(String(100))
+    output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_inr: Mapped[Decimal] = mapped_column(Numeric(14, 6), default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # → the trace of this call

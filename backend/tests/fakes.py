@@ -15,6 +15,7 @@ class FakeProvider(LLMProvider):
         self.fail_mid_stream: ProviderError | None = None  # fail after the first chunk was sent
         self.calls: list[tuple[dict, str]] = []  # every (payload, model) it received, for checking
         self.finish_reason = "stop"
+        self.reply_fn = None  # optional (payload, model) -> str: the answer depends on the prompt (eval tests)
         self.replies: list[str] = []  # if set, chat() answers with these in order (then falls back to reply)
 
     async def chat(self, payload: dict, model: str) -> ChatResult:
@@ -25,7 +26,7 @@ class FakeProvider(LLMProvider):
             "id": "chatcmpl-fake",
             "object": "chat.completion",
             "model": model,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": self.replies.pop(0) if self.replies else self.reply}, "finish_reason": self.finish_reason}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": self.replies.pop(0) if self.replies else (self.reply_fn(payload, model) if self.reply_fn else self.reply)}, "finish_reason": self.finish_reason}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
         }
         return ChatResult(provider=self.name, model=model, body=body, usage=Usage(10, 5), latency_ms=12.0)

@@ -15,7 +15,7 @@ SOLID: S (this class runs the request flow; FallbackRunner picks the next model;
 import time
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from tomato.gateway.context import RequestContext
@@ -208,6 +208,8 @@ class ChatService:
 
     def _plan(self, request: ChatCompletionRequest, ctx: RequestContext) -> RoutePlan:
         plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        if ctx.no_fallback:  # only the first choice: if it fails, the caller hears about it
+            plan = replace(plan, candidates=plan.candidates[:1])
         ctx.policy, ctx.routed = plan.policy, plan.routed
         return plan
 

@@ -33,9 +33,11 @@ async def chat_completions(
     response: Response,
     x_tomato_chaos: Annotated[str | None, Header(description="Test hook, e.g. fail-provider=groq")] = None,
     x_tomato_cache: Annotated[str | None, Header(description="Send 'off' to skip the semantic cache")] = None,
+    x_tomato_fallback: Annotated[str | None, Header(description="Send 'off' to use only the first model (evals)")] = None,
 ) -> dict | StreamingResponse:
     ctx = RequestContext(auth=auth, failing=parse_failing_providers(x_tomato_chaos),
-                         cache_opt_out=(x_tomato_cache or "").strip().lower() == "off")
+                         cache_opt_out=(x_tomato_cache or "").strip().lower() == "off",
+                         no_fallback=(x_tomato_fallback or "").strip().lower() == "off")
     requested_model = body.model
 
     def finish(status: int, error_code: str | None = None, error_message: str | None = None) -> None:

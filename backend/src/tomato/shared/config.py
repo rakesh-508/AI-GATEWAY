@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # Control plane (Step 11): admins send "Authorization: Bearer <ADMIN_TOKEN>". Empty = admin API locked.
     admin_token: str = ""
 
+    # Eval worker (Step 12): it calls the gateway like any app does.
+    gateway_url: str = "http://localhost:8000"
+    eval_concurrency: int = 2  # calls at once per run: free tiers allow only a few requests per second
+
 
 @lru_cache
 def get_settings() -> Settings:

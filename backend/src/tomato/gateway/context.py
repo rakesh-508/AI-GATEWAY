@@ -44,6 +44,7 @@ class RequestContext:
     cache_status: str | None = None      # "hit" / "miss" / "skip:<reason>", for the X-Tomato-Cache header
     cache_similarity: float | None = None
     cache_opt_out: bool = False          # the app sent X-Tomato-Cache: off
+    no_fallback: bool = False            # the app sent X-Tomato-Fallback: off (evals: test ONE model only)
     embed_ms: float = 0.0                # time spent getting the question's embedding (a provider call)
     output_text: str = ""                # the answer, for a short REDACTED preview
     prompt_name: str | None = None       # registry prompt used (Step 11), e.g. "refund-decision"
