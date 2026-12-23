@@ -69,6 +69,8 @@ async def test_stream_handle_keeps_the_last_usage_total():
     from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
     from tomato.gateway.chat_service import ChatService
     from tomato.gateway.providers.registry import ProviderRegistry
+    from tomato.gateway.resilience.circuit_breaker import BreakerRegistry
+    from tomato.gateway.resilience.fallback import FallbackRunner
     from tomato.gateway.routing.latency import LatencyTracker
     from tomato.gateway.routing.policies import build_policies
     from tomato.gateway.routing.router import Router
@@ -82,7 +84,7 @@ async def test_stream_handle_keeps_the_last_usage_total():
 
     fake.stream = gemini_like_stream
     catalog, registry, latency = ModelCatalog(DEFAULT_MODELS), ProviderRegistry([fake]), LatencyTracker()
-    service = ChatService(Router(catalog, registry, build_policies(latency)), registry, latency)
+    service = ChatService(Router(catalog, registry, build_policies(latency)), FallbackRunner(registry, BreakerRegistry(), latency))
     auth = SimpleNamespace(routing_policy="cheapest")
     handle = await service.open_stream(ChatCompletionRequest(model="groq/gpt-oss-20b", stream=True, **HELLO), auth=auth)
     async for _ in handle.chunks:
@@ -91,8 +93,9 @@ async def test_stream_handle_keeps_the_last_usage_total():
     assert handle.usage.completion_tokens == 66  # not 4 + 20 + 66 = 90
 
 
-def test_provider_failing_before_first_chunk_gives_real_http_error(client, api_key, fake_providers):
-    fake_providers["groq"].fail_with = ProviderError("groq", "busy", status_code=429, retryable=True, kind="rate_limited")
+def test_all_providers_failing_before_first_chunk_gives_real_http_error(client, api_key, fake_providers):
+    for fake in fake_providers.values():
+        fake.fail_with = ProviderError(fake.name, "busy", status_code=429, retryable=True, kind="rate_limited")
 
     response = stream(client, api_key)
 

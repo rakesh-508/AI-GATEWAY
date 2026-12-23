@@ -58,9 +58,8 @@ AuthDep = Annotated[AuthContext, Depends(require_auth)]
 
 
 def get_chat_service(request: Request) -> ChatService:
-    """The router, registry and latency tracker were created once at startup (app.py). Every request reuses them."""
-    state = request.app.state
-    return ChatService(router=state.router, registry=state.registry, latency=state.latency)
+    """The router and fallback runner were created once at startup (app.py). Every request reuses them."""
+    return ChatService(router=request.app.state.router, fallback=request.app.state.fallback)
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]

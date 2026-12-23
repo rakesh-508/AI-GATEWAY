@@ -33,6 +33,13 @@ class Settings(BaseSettings):
 
     enable_eval_hooks: bool = False
 
+    # --- Resilience (Step 6) ---
+    provider_timeout_s: float = 30.0      # give up on one provider call after this, then fall back
+    retry_max_attempts: int = 2           # per model: 1 try + 1 retry on 5xx/timeout/network
+    retry_base_delay_s: float = 0.2       # first backoff wait; doubles each retry (plus jitter)
+    breaker_failure_threshold: int = 3    # failures in a row that open a provider's circuit breaker
+    breaker_cooldown_s: float = 30.0      # how long it stays open before one test call
+
 
 @lru_cache
 def get_settings() -> Settings:

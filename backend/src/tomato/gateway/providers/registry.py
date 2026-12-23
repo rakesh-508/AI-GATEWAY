@@ -23,6 +23,9 @@ class ProviderRegistry:
     def names(self) -> list[str]:
         return list(self._providers)
 
+    def all(self) -> list[LLMProvider]:
+        return list(self._providers.values())
+
     async def aclose(self) -> None:
         for provider in self._providers.values():
             await provider.aclose()
@@ -32,7 +35,7 @@ def build_registry(settings: Settings) -> ProviderRegistry:
     """Create one adapter per provider that has a key configured. Called once, at startup."""
     providers: list[LLMProvider] = []
     if settings.groq_api_key:
-        providers.append(GroqProvider(api_key=settings.groq_api_key))
+        providers.append(GroqProvider(api_key=settings.groq_api_key, timeout_s=settings.provider_timeout_s))
     if settings.gemini_api_key:
-        providers.append(GeminiProvider(api_key=settings.gemini_api_key))
+        providers.append(GeminiProvider(api_key=settings.gemini_api_key, timeout_s=settings.provider_timeout_s))
     return ProviderRegistry(providers)

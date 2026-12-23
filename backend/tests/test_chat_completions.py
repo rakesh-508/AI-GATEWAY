@@ -56,8 +56,9 @@ def test_empty_messages_are_rejected(client, api_key):
     assert response.status_code == 422
 
 
-def test_provider_outage_gives_502(client, api_key, fake_providers):
-    fake_providers["groq"].fail_with = ProviderError("groq", "boom", status_code=503, retryable=True, kind="server_error")
+def test_all_providers_down_gives_502(client, api_key, fake_providers):
+    for fake in fake_providers.values():
+        fake.fail_with = ProviderError(fake.name, "boom", status_code=503, retryable=True, kind="server_error")
 
     response = client.post("/v1/chat/completions", headers=auth(api_key), json={"model": "groq/gpt-oss-20b", **HELLO})
 
@@ -65,8 +66,9 @@ def test_provider_outage_gives_502(client, api_key, fake_providers):
     assert response.json()["error"]["type"] == "upstream_error"
 
 
-def test_provider_rejecting_our_request_gives_400(client, api_key, fake_providers):
-    fake_providers["groq"].fail_with = ProviderError("groq", "bad field", status_code=400, retryable=False, kind="bad_request")
+def test_every_provider_rejecting_our_request_gives_400(client, api_key, fake_providers):
+    for fake in fake_providers.values():
+        fake.fail_with = ProviderError(fake.name, "bad field", status_code=400, retryable=False, kind="bad_request")
 
     response = client.post("/v1/chat/completions", headers=auth(api_key), json={"model": "groq/gpt-oss-20b", **HELLO})
 

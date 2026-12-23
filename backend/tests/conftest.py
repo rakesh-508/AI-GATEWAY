@@ -48,7 +48,10 @@ def test_database_url() -> str:
 @pytest.fixture
 def settings(test_database_url: str) -> Settings:
     # _env_file=None: ignore your real .env, so tests don't depend on your keys or settings.
-    return Settings(_env_file=None, database_url=test_database_url, enable_eval_hooks=True)
+    return Settings(
+        _env_file=None, database_url=test_database_url, enable_eval_hooks=True,
+        retry_base_delay_s=0.0,  # don't really wait between retries in tests
+    )
 
 
 @pytest.fixture

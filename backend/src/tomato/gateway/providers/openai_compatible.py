@@ -18,18 +18,19 @@ import httpx
 
 from tomato.gateway.providers.base import ChatResult, LLMProvider, ProviderError, Usage
 
-DEFAULT_TIMEOUT = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0)
-
-
 class OpenAICompatibleProvider(LLMProvider):
-    def __init__(self, *, name: str, base_url: str, api_key: str, http_client: httpx.AsyncClient | None = None):
+    def __init__(
+        self, *, name: str, base_url: str, api_key: str,
+        timeout_s: float = 60.0, http_client: httpx.AsyncClient | None = None,
+    ):
         self.name = name
         # One HTTP client per provider, reused for every request. It keeps connections open
         # (keep-alive), which saves the TLS handshake (~100 ms) on each call.
         self._client = http_client or httpx.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {api_key}"},
-            timeout=DEFAULT_TIMEOUT,
+            # connect fast-fail at 5 s; "read" = max wait for the provider (setting PROVIDER_TIMEOUT_S)
+            timeout=httpx.Timeout(timeout_s, connect=5.0),
         )
 
     async def chat(self, payload: dict, model: str) -> ChatResult:

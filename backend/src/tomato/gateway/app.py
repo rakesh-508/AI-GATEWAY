@@ -15,6 +15,9 @@ from fastapi.responses import JSONResponse
 from tomato.gateway import eval_hooks, openai_routes
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
 from tomato.gateway.providers.registry import ProviderRegistry, build_registry
+from tomato.gateway.resilience.circuit_breaker import BreakerRegistry
+from tomato.gateway.resilience.fallback import FallbackRunner
+from tomato.gateway.resilience.retry import RetryingProvider, RetryPolicy
 from tomato.gateway.routing.latency import LatencyTracker
 from tomato.gateway.routing.policies import build_policies
 from tomato.gateway.routing.router import Router
@@ -32,10 +35,17 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         # Startup, once per process: open the DB pool, create the provider adapters, load the menu.
         engine = create_engine(settings.database_url)
         app.state.sessionmaker = create_sessionmaker(engine)
-        app.state.registry = registry or build_registry(settings)
+        # Each adapter is wrapped in a RetryingProvider (Decorator): retries without changing the adapter.
+        retry = RetryPolicy(max_attempts=settings.retry_max_attempts, base_delay_s=settings.retry_base_delay_s)
+        raw = registry or build_registry(settings)
+        app.state.registry = ProviderRegistry([RetryingProvider(p, retry) for p in raw.all()])
+        app.state.breakers = BreakerRegistry(
+            failure_threshold=settings.breaker_failure_threshold, cooldown_s=settings.breaker_cooldown_s
+        )
         app.state.catalog = ModelCatalog(DEFAULT_MODELS)
         app.state.latency = LatencyTracker()
         app.state.router = Router(app.state.catalog, app.state.registry, build_policies(app.state.latency))
+        app.state.fallback = FallbackRunner(app.state.registry, app.state.breakers, app.state.latency)
         yield
         # Shutdown: close DB and provider connections cleanly.
         await app.state.registry.aclose()
@@ -49,9 +59,16 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         return JSONResponse(status_code=exc.status_code, content=exc.to_body())
 
     @app.get("/healthz", tags=["ops"])
-    async def healthz() -> dict:
-        """Liveness check: answers if the process is running. Used by Docker and the host."""
-        return {"status": "ok", "service": "gateway", "environment": settings.environment}
+    async def healthz(request: Request) -> dict:
+        """Liveness check: answers if the process is running. Used by Docker and the host.
+        Also shows each provider's circuit breaker state (no secrets), handy for demos and debugging."""
+        breakers = getattr(request.app.state, "breakers", None)
+        return {
+            "status": "ok",
+            "service": "gateway",
+            "environment": settings.environment,
+            "breakers": breakers.snapshot() if breakers else {},
+        }
 
     app.include_router(openai_routes.router)
     if settings.enable_eval_hooks:
