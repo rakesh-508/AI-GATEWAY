@@ -1,0 +1,12 @@
+# Never send secrets or local junk into an image
+.env
+.env.*
+!.env.example
+.git
+.claude
+**/__pycache__
+**/.pytest_cache
+**/.venv
+**/node_modules
+frontend/dist
+docs

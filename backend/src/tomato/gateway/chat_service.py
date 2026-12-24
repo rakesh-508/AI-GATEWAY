@@ -98,10 +98,13 @@ class ChatService:
     async def _run_checks(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
         # 0. A registry prompt becomes real messages FIRST, so every check (blocked topics, PII),
         #    the cache key and the trace see exactly what the model will see.
+        ctx.mark("auth")  # arrival → here: body parsing + API key lookup
         if request.prompt:
             await self._apply_prompt(request, ctx)
+            ctx.mark("prompt")
         for check in self._checks:
             await check.check(request, ctx)
+            ctx.mark(getattr(check, "stage", type(check).__name__.removesuffix("Check").lower()))
 
     async def complete(self, request: ChatCompletionRequest, ctx: RequestContext) -> ChatOutcome:
         await self._run_checks(request, ctx)
@@ -171,13 +174,17 @@ class ChatService:
         """
         await self._run_checks(request, ctx)
         plan = self._plan(request, ctx)
+        ctx.mark("route")
         start = await self._fallback.open_stream(plan.candidates, request.provider_payload(), ctx.failing)
+        ctx.mark("provider_first_chunk")
         handle = StreamHandle(
             model=start.model, plan=plan, provider=start.provider,
             attempts=start.attempts, first_chunk_ms=start.first_chunk_ms,
         )
         self._note_answer(ctx, start.model, start.provider, start.attempts, None, "")
         ctx.first_chunk_ms = start.first_chunk_ms
+        # Our own share of the time-to-first-chunk: auth, limits, guardrails, routing (G2 load test).
+        ctx.stream_overhead_ms = max(0.0, ctx.elapsed_ms() - start.first_chunk_ms - ctx.embed_ms)
         handle.chunks = self._watch(handle, ctx, start.first_chunk, start.rest)
         return handle
 

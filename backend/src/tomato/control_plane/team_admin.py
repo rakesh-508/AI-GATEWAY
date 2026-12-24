@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tomato.gateway.limits.budget import UsageMeter, current_period
 from tomato.gateway.routing.policies import POLICY_NAMES
+from tomato.shared.auth_version import bump as bump_auth_version
 from tomato.shared.errors import ConflictError, InvalidRequestError, NotFoundError
 from tomato.shared.models import DEFAULT_RPM, ApiKey, Team
 from tomato.shared.security import display_prefix, generate_api_key, hash_api_key
@@ -51,6 +52,7 @@ def clean_topics(topics: list[str]) -> list[str]:
 class TeamAdmin:
     def __init__(self, session: AsyncSession, redis: Redis):
         self._session = session
+        self._redis = redis
         self._meter = UsageMeter(redis)
 
     # ---------------------------------------------------------------- teams
@@ -72,6 +74,7 @@ class TeamAdmin:
         team = await self.get_team(team_id)
         self._apply(team, changes)
         await self._session.commit()
+        await bump_auth_version(self._redis)  # gateways drop their cached copy of this team
         return team
 
     async def get_team(self, team_id: uuid.UUID) -> Team:
@@ -121,6 +124,7 @@ class TeamAdmin:
         if name is not None:
             key.name = name
         await self._session.commit()
+        await bump_auth_version(self._redis)  # e.g. a revoked key stops working on the next request
         return key
 
     # ---------------------------------------------------------------- helpers

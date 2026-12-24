@@ -25,7 +25,6 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from redis.asyncio import Redis
@@ -47,8 +46,10 @@ _NEAREST = text("""
 _INSERT = text("""
     INSERT INTO cache_entries (id, team_id, context_hash, question, numbers, model, response, embedding, expires_at)
     VALUES (:id, :team, :ctx, :question, CAST(:numbers AS jsonb), :model, CAST(:response AS jsonb),
-            CAST(:embedding AS vector), :expires_at)
+            CAST(:embedding AS vector), now() + make_interval(secs => :ttl_s))
 """)
+# expires_at uses the DATABASE clock, the same clock the lookup compares with (expires_at > now()).
+# With the app server's clock, any skew between the two machines would make answers live too long or too short.
 _COUNT_HIT = text("UPDATE cache_entries SET hits = hits + 1 WHERE id = :id")
 
 
@@ -125,7 +126,7 @@ class SemanticCache:
                         "id": entry_id, "team": team_id, "ctx": key.context_hash, "question": key.question,
                         "numbers": json.dumps(numbers_in(key.question)), "model": model,
                         "response": json.dumps(response), "embedding": _vector_literal(lookup.embedding),
-                        "expires_at": datetime.now(UTC) + timedelta(seconds=ttl_s),
+                        "ttl_s": ttl_s,
                     })
                     await session.commit()
             await self._redis.set(self._exact_key(team_id, key),

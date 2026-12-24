@@ -31,6 +31,9 @@ class OpenAICompatibleProvider(LLMProvider):
             headers={"Authorization": f"Bearer {api_key}"},
             # connect fast-fail at 5 s; "read" = max wait for the provider (setting PROVIDER_TIMEOUT_S)
             timeout=httpx.Timeout(timeout_s, connect=5.0),
+            # Keep up to 100 idle connections ready. httpx's default keeps 20, so a burst of 50 streams
+            # opened 30 NEW connections (a TLS handshake each, ~100 ms) every time. Found by the load test.
+            limits=httpx.Limits(max_connections=200, max_keepalive_connections=100),
         )
 
     async def chat(self, payload: dict, model: str) -> ChatResult:

@@ -35,6 +35,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tomato.shared.auth_version import bump as bump_auth_version
 from tomato.evals.scoring import score
 from tomato.shared.models import ApiKey, EvalCase, EvalDataset, EvalResult, EvalRun, Prompt
 
@@ -225,6 +226,7 @@ class EvalRunner:
             if run.api_key_id:  # the temporary key only lives as long as the run
                 await session.execute(update(ApiKey).where(ApiKey.id == run.api_key_id).values(is_active=False))
             await session.commit()
+        await bump_auth_version(self._redis)  # gateways stop accepting the revoked temporary key at once
         try:
             await self._redis.delete(run_key_name(run_id))
         except Exception:

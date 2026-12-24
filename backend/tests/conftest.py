@@ -20,13 +20,14 @@ from tests.fakes import FakeProvider
 from tomato.gateway.app import create_app
 from tomato.gateway.providers.registry import ProviderRegistry
 from tomato.shared.config import Settings
+from tomato.shared.auth_version import bump as bump_auth_version
 from tomato.shared.redis_client import create_redis
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-ADMIN_DB_URL = os.getenv("TEST_ADMIN_DATABASE_URL", "postgresql://tomato:tomato@localhost:5433/tomato")
+ADMIN_DB_URL = os.getenv("TEST_ADMIN_DATABASE_URL", "postgresql://tomato:tomato@127.0.0.1:5433/tomato")
 TEST_DB_NAME = "tomato_test"
 TEST_DB_URL = ADMIN_DB_URL.rsplit("/", 1)[0] + "/" + TEST_DB_NAME
-TEST_REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")  # db 15: separate from dev data (db 0)
+TEST_REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://127.0.0.1:6379/15")  # db 15: separate from dev data (db 0)
 
 
 async def _recreate_test_database() -> None:
@@ -94,8 +95,14 @@ def query_db(sql: str, *args):
     async def _run():
         conn = await asyncpg.connect(TEST_DB_URL)
         try:
-            return await conn.fetch(sql, *args)
+            rows = await conn.fetch(sql, *args)
         finally:
             await conn.close()
+        if sql.lstrip().upper().startswith(("UPDATE TEAMS", "UPDATE API_KEYS")):
+            # Editing teams/keys behind the control plane's back: do what it does, tell gateways (auth cache).
+            redis = create_redis(TEST_REDIS_URL)
+            await bump_auth_version(redis)
+            await redis.aclose()
+        return rows
 
     return asyncio.run(_run())

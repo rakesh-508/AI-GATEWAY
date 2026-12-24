@@ -35,7 +35,9 @@ def build_registry(settings: Settings) -> ProviderRegistry:
     """Create one adapter per provider that has a key configured. Called once, at startup."""
     providers: list[LLMProvider] = []
     if settings.groq_api_key:
-        providers.append(GroqProvider(api_key=settings.groq_api_key, timeout_s=settings.provider_timeout_s))
+        providers.append(GroqProvider(api_key=settings.groq_api_key, base_url=settings.groq_base_url,
+                                      timeout_s=settings.provider_timeout_s))
     if settings.gemini_api_key:
-        providers.append(GeminiProvider(api_key=settings.gemini_api_key, timeout_s=settings.provider_timeout_s))
+        providers.append(GeminiProvider(api_key=settings.gemini_api_key, base_url=settings.gemini_base_url,
+                                        timeout_s=settings.provider_timeout_s))
     return ProviderRegistry(providers)

@@ -35,9 +35,10 @@ class Authenticator:
         self._keys = keys
 
     async def authenticate(self, authorization_header: str | None) -> AuthContext:
-        token = self._extract_bearer_token(authorization_header)
+        return await self.authenticate_hash(hash_api_key(self._extract_bearer_token(authorization_header)))
 
-        api_key = await self._keys.find_active_by_hash(hash_api_key(token))
+    async def authenticate_hash(self, key_hash: str) -> AuthContext:
+        api_key = await self._keys.find_active_by_hash(key_hash)
         if api_key is None:
             # Same message for "unknown" and "deactivated": don't tell an attacker which keys exist.
             raise AuthenticationError("Invalid API key.")
@@ -69,3 +70,23 @@ class Authenticator:
                 "Malformed Authorization header. Expected 'Bearer <key>'.", code="invalid_auth_header"
             )
         return token.strip()
+
+
+class CachedAuthenticator:
+    """Pattern: Decorator. Same job as Authenticator, but asks the in-memory AuthCache first and
+    borrows a DB connection only on a miss (and gives it back at once)."""
+
+    def __init__(self, sessionmaker, cache):
+        self._sessionmaker = sessionmaker
+        self._cache = cache
+
+    async def authenticate(self, authorization_header: str | None) -> AuthContext:
+        key_hash = hash_api_key(Authenticator._extract_bearer_token(authorization_header))
+        version = await self._cache.version()  # read BEFORE the DB, so a change made meanwhile isn't hidden
+        auth = self._cache.get(key_hash, version)
+        if auth is None:
+            from tomato.shared.repositories import SqlApiKeyRepository  # local import: no cycle at module load
+            async with self._sessionmaker() as session:
+                auth = await Authenticator(SqlApiKeyRepository(session)).authenticate_hash(key_hash)
+            self._cache.put(key_hash, auth, version)
+        return auth

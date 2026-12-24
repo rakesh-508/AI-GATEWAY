@@ -37,6 +37,10 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
                 error_message: str | None = None) -> dict[str, Any]:
     latency_ms = ctx.elapsed_ms()
     provider_ms = ctx.provider_ms
+    if provider_ms is not None:
+        overhead_ms = max(0.0, latency_ms - provider_ms - ctx.embed_ms)
+    else:
+        overhead_ms = ctx.stream_overhead_ms  # streams: our time before the first chunk; None if it never started
     return {
         "id": ctx.request_id,
         "created_at": ctx.started_at.isoformat(),
@@ -59,9 +63,9 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
         "cost_inr": str(ctx.cost_inr),  # a string, so the exact decimal survives JSON
         "latency_ms": round(latency_ms, 2),
         "provider_ms": round(provider_ms, 2) if provider_ms is not None else None,
-        # gateway overhead = our own time (G2 load test). For streams we know time-to-first-chunk only.
-        # (the embedding call for the cache is provider time too, so it's not counted as overhead)
-        "overhead_ms": round(max(0.0, latency_ms - provider_ms - ctx.embed_ms), 2) if provider_ms is not None else None,
+        # gateway overhead = our own time (G2 load test). Not counted: provider calls, including the
+        # cache's embedding call. For streams: our time before the first chunk.
+        "overhead_ms": round(overhead_ms, 2) if overhead_ms is not None else None,
         "first_chunk_ms": round(ctx.first_chunk_ms, 2) if ctx.first_chunk_ms is not None else None,
         "cache_hit": ctx.cache_hit,
         "fallback": len(ctx.attempts) > 1,

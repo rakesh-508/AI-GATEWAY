@@ -10,7 +10,7 @@ from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import StreamingResponse
 
 from tomato.gateway.chat_service import StreamHandle
-from tomato.gateway.context import RequestContext
+from tomato.gateway.context import RequestContext, arrival_time
 from tomato.gateway.deps import AuthDep, ChatServiceDep
 from tomato.gateway.providers.base import ProviderError
 from tomato.gateway.resilience.chaos import parse_failing_providers
@@ -36,7 +36,7 @@ async def chat_completions(
     x_tomato_fallback: Annotated[str | None, Header(description="Send 'off' to use only the first model (evals)")] = None,
     x_tomato_session: Annotated[str | None, Header(description="Groups the calls of one agent conversation")] = None,
 ) -> dict | StreamingResponse:
-    ctx = RequestContext(auth=auth, failing=parse_failing_providers(x_tomato_chaos),
+    ctx = RequestContext(auth=auth, t0=arrival_time(request), failing=parse_failing_providers(x_tomato_chaos),
                          cache_opt_out=(x_tomato_cache or "").strip().lower() == "off",
                          no_fallback=(x_tomato_fallback or "").strip().lower() == "off",
                          session_id=(x_tomato_session or "").strip()[:64] or None)
@@ -63,6 +63,7 @@ async def chat_completions(
                     **_pii_header(ctx),
                     **_prompt_header(ctx),
                     "X-Tomato-First-Chunk-Ms": f"{handle.first_chunk_ms:.0f}",
+                    "Server-Timing": ctx.server_timing(),
                     "Cache-Control": "no-cache",
                     "X-Accel-Buffering": "no",  # tell proxies (nginx etc.) not to hold chunks back
                 },

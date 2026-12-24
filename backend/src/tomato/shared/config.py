@@ -25,11 +25,16 @@ class Settings(BaseSettings):
     environment: str = "local"
     log_level: str = "INFO"
 
-    database_url: str = "postgresql://tomato:tomato@localhost:5433/tomato"
-    redis_url: str = "redis://localhost:6379/0"
+    # 127.0.0.1, not "localhost": on Windows, "localhost" tries IPv6 first and each NEW connection
+    # waits ~2 s before falling back to IPv4 (measured in the Step 16 load test).
+    database_url: str = "postgresql://tomato:tomato@127.0.0.1:5433/tomato"
+    redis_url: str = "redis://127.0.0.1:6379/0"
 
     groq_api_key: str = ""
     gemini_api_key: str = ""
+    # Provider URLs. Only changed for the load test (Step 16), which points them at a local mock LLM.
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
 
     enable_eval_hooks: bool = False
 
@@ -47,12 +52,12 @@ class Settings(BaseSettings):
     admin_token: str = ""
 
     # Eval worker (Step 12): it calls the gateway like any app does.
-    gateway_url: str = "http://localhost:8000"
+    gateway_url: str = "http://127.0.0.1:8000"
     # Refund agent (Step 13): a normal app of one team, calling the gateway with that team's key.
     agent_api_key: str = ""
     agent_model: str = "auto"  # "auto" = the team's routing policy decides
-    agent_url: str = "http://localhost:8002"
-    admin_ui_dir: str = ""  # built React admin UI; empty = <repo>/frontend/dist  # where the control plane (admin UI) finds the agent service
+    agent_url: str = "http://127.0.0.1:8002"  # where the control plane (admin UI) finds the agent service
+    admin_ui_dir: str = ""  # built React admin UI; empty = <repo>/frontend/dist
 
     eval_concurrency: int = 2  # calls at once per run: free tiers allow only a few requests per second
 

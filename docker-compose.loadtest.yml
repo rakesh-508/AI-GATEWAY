@@ -1,0 +1,53 @@
+# Load test (G2) on Linux, inside Docker: mock LLM + gateway + trace worker + load generator.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up -d --build lt-mock lt-gateway lt-worker
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml run --rm lt-run
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml down lt-mock lt-gateway lt-worker
+#
+# The gateway talks to the mock instead of Groq, so we measure only OUR overhead. Results → docs/load-test-latest.json
+# CPU pinning (Docker VM with 4 CPUs): the gateway gets CPUs 0-1 to itself; the mock and the load
+# generator share 2-3. Without this they steal the gateway's CPU and we'd measure the laptop, not the gateway.
+x-env: &env
+  DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+  REDIS_URL: redis://redis:6379/0
+  GROQ_BASE_URL: http://lt-mock:9000/v1
+  GROQ_API_KEY: mock
+  GEMINI_API_KEY: ""
+  SEMANTIC_CACHE: "false"
+  ENABLE_EVAL_HOOKS: "true"
+  LOG_LEVEL: WARNING
+
+services:
+  lt-mock:
+    build: .
+    image: tomato
+    command: ["uvicorn", "tomato.loadtest.mock_llm:app", "--host", "0.0.0.0", "--port", "9000",
+              "--workers", "2", "--log-level", "warning"]
+    cpuset: "2,3"
+
+  lt-gateway:
+    image: tomato
+    environment: *env
+    command: ["uvicorn", "tomato.gateway.app:app", "--host", "0.0.0.0", "--port", "8000",
+              "--workers", "${LT_WORKERS:-2}", "--log-level", "warning"]
+    ports: ["8100:8000"]
+    cpuset: "0,1"
+    depends_on: [lt-mock, postgres, redis]
+
+  lt-worker:
+    image: tomato
+    environment: *env
+    command: ["python", "-m", "tomato.traces.worker"]
+    cpuset: "2,3"
+    depends_on: [postgres, redis]
+
+  lt-run:
+    image: tomato
+    environment: *env
+    user: root  # to write the result file into the mounted docs/ folder
+    volumes: ["./docs:/out"]
+    command: ["python", "-m", "tomato.loadtest.run", "--gateway", "http://lt-gateway:8000", "--mock", "http://lt-mock:9000",
+              "--concurrency", "50", "--requests", "1000", "--out", "/out/load-test-latest.json"]
+    depends_on: [lt-gateway, lt-mock]
+    cpuset: "2,3"
+    profiles: ["run"]

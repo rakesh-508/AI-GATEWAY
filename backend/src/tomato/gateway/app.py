@@ -14,6 +14,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from tomato.gateway import eval_hooks, openai_routes
+from tomato.gateway.auth import CachedAuthenticator
+from tomato.gateway.auth_cache import AuthCache
+from tomato.gateway.context import ArrivalTimeMiddleware
 from tomato.gateway.cache.embeddings import Embedder, GeminiEmbedder
 from tomato.gateway.cache.semantic import SemanticCache
 from tomato.gateway.prompts import PromptResolver
@@ -61,6 +64,8 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         # Pre-call checks, in order (Chain of Responsibility).
         app.state.redis = create_redis(settings.redis_url)
         app.state.meter = UsageMeter(app.state.redis)
+        app.state.auth_cache = AuthCache(app.state.redis)
+        app.state.authenticator = CachedAuthenticator(app.state.sessionmaker, app.state.auth_cache)
         app.state.checks = [
             RateLimitCheck(RateLimiter(app.state.redis)),
             BudgetCheck(app.state.meter),
@@ -91,6 +96,7 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         await engine.dispose()
 
     app = FastAPI(title="Tomato AI Gateway", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(ArrivalTimeMiddleware)  # latency/overhead are measured from the request's arrival
     app.state.settings = settings
 
     @app.exception_handler(GatewayError)

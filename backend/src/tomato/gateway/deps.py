@@ -12,7 +12,7 @@ from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tomato.gateway.auth import AuthContext, Authenticator
+from tomato.gateway.auth import AuthContext
 from tomato.gateway.chat_service import ChatService
 from tomato.shared.repositories import SqlApiKeyRepository, SqlTeamRepository
 from tomato.shared.teams import TeamService
@@ -31,10 +31,6 @@ def get_team_service(session: SessionDep) -> TeamService:
     return TeamService(SqlTeamRepository(session), SqlApiKeyRepository(session))
 
 
-def get_authenticator(session: SessionDep) -> Authenticator:
-    return Authenticator(SqlApiKeyRepository(session))
-
-
 # Declares the Authorization header as a *security scheme*. This matters for the /docs page:
 # OpenAPI ignores a plain header parameter named "Authorization", so typing a key there sent nothing.
 # As a security scheme, /docs shows an "Authorize" button and sends the header properly.
@@ -47,11 +43,17 @@ bearer_header = APIKeyHeader(
 
 
 async def require_auth(
-    authenticator: Annotated[Authenticator, Depends(get_authenticator)],
+    request: Request,
     authorization: Annotated[str | None, Depends(bearer_header)] = None,
 ) -> AuthContext:
-    """Add this to an endpoint to make it require a valid API key."""
-    return await authenticator.authenticate(authorization)
+    """Add this to an endpoint to make it require a valid API key.
+
+    Load-test findings (Step 16): (1) a yield-dependency DB session is held until the response ENDS,
+    for a stream the whole answer, so 50 streams queued for 30 pooled connections (~1.3 s); (2) one
+    Postgres query per request churned the pool. Now: in-memory cache checked against a Redis version
+    counter, and on a miss a connection is borrowed only for the lookup.
+    """
+    return await request.app.state.authenticator.authenticate(authorization)
 
 
 AuthDep = Annotated[AuthContext, Depends(require_auth)]
