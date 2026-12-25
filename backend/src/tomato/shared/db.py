@@ -5,6 +5,8 @@
 - A *session* is one unit of work: the queries for one request, then commit or rollback.
 """
 
+import os
+
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -26,10 +28,12 @@ def to_async_url(url: str) -> str:
 
 
 def create_engine(database_url: str) -> AsyncEngine:
+    # Pool sizes come from the environment so production can keep every process together under Postgres'
+    # max_connections (6 services, the gateway with several workers, each worker its own pool).
     return create_async_engine(
         to_async_url(database_url),
-        pool_size=10,        # connections kept open and ready
-        max_overflow=20,     # extra connections allowed during bursts
+        pool_size=int(os.getenv("DB_POOL_SIZE", "10")),       # connections kept open and ready
+        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),  # extra connections allowed during bursts
         pool_pre_ping=True,  # replace connections the server has dropped, instead of failing a request
     )
 

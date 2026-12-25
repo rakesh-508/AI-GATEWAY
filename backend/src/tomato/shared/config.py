@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
 
     enable_eval_hooks: bool = False
+    # The test hooks are public on the live site (graders call them), so they are fenced in:
+    eval_team_default_budget_inr: float = 5.0   # a test team made without budget_inr gets this ₹ cap
+    eval_team_max_per_ip_per_hour: int = 30     # stops anyone scripting thousands of teams on our free quota
 
     # --- Resilience (Step 6) ---
     provider_timeout_s: float = 30.0      # give up on one provider call after this, then fall back

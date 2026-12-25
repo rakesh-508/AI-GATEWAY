@@ -1,0 +1,24 @@
+# One public address, two backends:
+#   /v1/*  /api/eval/*  /healthz   → gateway        (the LLM API and the brief's test hooks)
+#   everything else                → control plane  (admin UI + admin API; it forwards /api/agent/* to the agent)
+# Caddy gets and renews the HTTPS certificate by itself (Let's Encrypt).
+
+{$DOMAIN} {
+	@gateway path /v1/* /api/eval/* /healthz
+	handle @gateway {
+		reverse_proxy gateway:8000 {
+			flush_interval -1   # streaming: pass every chunk on at once, never buffer
+		}
+	}
+	handle {
+		encode zstd gzip
+		reverse_proxy control-plane:8001
+	}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	log
+}

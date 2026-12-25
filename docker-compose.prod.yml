@@ -1,0 +1,119 @@
+# Production: everything on ONE server (AWS EC2 t3.medium, 2 vCPU / 4 GB), behind Caddy (automatic HTTPS).
+#
+#   bash deploy/deploy.sh          ← builds, migrates, seeds demo data (first time), starts, health-checks
+#
+# Only Caddy is reachable from the internet (80/443). Every other container sits on Docker's private network.
+# Settings and secrets come from ./.env on the server (template: deploy/.env.production.example), never git.
+
+name: tomato
+
+x-app: &app
+  image: tomato:latest
+  build: .
+  env_file: ${ENV_FILE:-.env}   # the server uses ./.env; ENV_FILE lets a local trial use another file
+  environment:
+    ENVIRONMENT: production
+    DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/tomato
+    REDIS_URL: redis://redis:6379/0
+    GATEWAY_URL: http://gateway:8000
+    AGENT_URL: http://agent:8002
+    # 6 processes with their own pool (gateway ×2 workers): 7 × (5 + 10) = 105 < max_connections 200
+    DB_POOL_SIZE: "5"
+    DB_MAX_OVERFLOW: "10"
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }   # logs can't fill the disk
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. 13-233-10-20.sslip.io}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data          # HTTPS certificates (kept across restarts)
+      - caddy_config:/config
+    logging: *logging
+    depends_on: [gateway, control-plane]
+
+  gateway:
+    <<: *app
+    command: ["uvicorn", "tomato.gateway.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    healthcheck: &http-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  control-plane:
+    <<: *app
+    command: ["uvicorn", "tomato.control_plane.app:app", "--host", "0.0.0.0", "--port", "8001",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=3)"]
+
+  agent:
+    <<: *app
+    command: ["uvicorn", "tomato.agent.app:app", "--host", "0.0.0.0", "--port", "8002"]
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz', timeout=3)"]
+
+  trace-worker:
+    <<: *app
+    command: ["python", "-m", "tomato.traces.worker"]
+
+  eval-worker:
+    <<: *app
+    command: ["python", "-m", "tomato.evals.worker"]
+
+  # One-off jobs (not started by `up`): docker compose -f docker-compose.prod.yml run --rm migrate [command]
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    profiles: ["tools"]
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: tomato
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # appendonly: every change is also written to disk, so counters/budgets survive a restart.
+    # noeviction: never silently drop a rate-limit or budget key when memory is full.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:
