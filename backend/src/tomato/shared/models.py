@@ -112,6 +112,8 @@ class Trace(Base):
     prompt_name: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Step 11
     prompt_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # Step 13: groups an agent's calls
+    ab_test_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)  # Step 19: which experiment
+    ab_arm: Mapped[str | None] = mapped_column(String(10), nullable=True)            # control | variant
     input_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
     output_preview: Mapped[str | None] = mapped_column(String(600), nullable=True)
 
@@ -241,3 +243,35 @@ class EvalResult(Base):
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # → the trace of this call
+
+
+class ABTest(Base):
+    """Step 19: an A/B experiment. A share of a team's "auto" traffic goes to the variant model.
+
+    At most one RUNNING experiment per team (a partial unique index). Stopping keeps the row and its traces,
+    so the results stay readable.
+    """
+
+    __tablename__ = "ab_tests"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    control_model: Mapped[str] = mapped_column(String(100))
+    variant_model: Mapped[str] = mapped_column(String(100))
+    variant_percent: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TraceFeedback(Base):
+    """Step 19: 👍/👎 from an app's user on one answer, by request id (the online quality signal)."""
+
+    __tablename__ = "trace_feedback"
+
+    request_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    score: Mapped[int] = mapped_column(Integer)  # 1 or -1
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -51,6 +51,8 @@ class RequestContext:
     prompt_name: str | None = None       # registry prompt used (Step 11), e.g. "refund-decision"
     prompt_version: int | None = None
     session_id: str | None = None        # X-Tomato-Session: groups the calls of one agent conversation
+    ab_arm: str | None = None            # Step 19: "control" / "variant" when an A/B experiment chose the model
+    ab_model: str | None = None          # the arm's model, tried first
 
     timings: dict[str, float] = field(default_factory=dict)  # stage → ms, sent as the Server-Timing header
     _last_mark: float | None = field(default=None, repr=False)

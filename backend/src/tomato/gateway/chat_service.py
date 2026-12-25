@@ -106,8 +106,19 @@ class ChatService:
             await check.check(request, ctx)
             ctx.mark(getattr(check, "stage", type(check).__name__.removesuffix("Check").lower()))
 
+    def _assign_ab_arm(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
+        """Step 19: if the team runs an A/B experiment and the GATEWAY picks the model ("auto" or unknown),
+        choose the arm. Before the cache lookup, so the two arms never share cached answers."""
+        experiment = ctx.auth.ab_test
+        if experiment is None or self._router.catalog.get(request.model) is not None:
+            return  # no experiment, or the app named a model on purpose
+        unit = ctx.session_id or getattr(request, "user", None)  # sticky per user / conversation
+        ctx.ab_arm = experiment.arm_for(str(unit) if unit else None)
+        ctx.ab_model = experiment.model_for(ctx.ab_arm)
+
     async def complete(self, request: ChatCompletionRequest, ctx: RequestContext) -> ChatOutcome:
         await self._run_checks(request, ctx)
+        self._assign_ab_arm(request, ctx)
         plan = self._plan(request, ctx)
         key, lookup = await self._cache_lookup(request, ctx)
         if lookup and lookup.hit:
@@ -173,6 +184,7 @@ class ChatService:
         After it, the "200 OK" goes out and we're committed to this model.
         """
         await self._run_checks(request, ctx)
+        self._assign_ab_arm(request, ctx)
         plan = self._plan(request, ctx)
         ctx.mark("route")
         start = await self._fallback.open_stream(plan.candidates, request.provider_payload(), ctx.failing)
@@ -215,6 +227,9 @@ class ChatService:
 
     def _plan(self, request: ChatCompletionRequest, ctx: RequestContext) -> RoutePlan:
         plan = self._router.plan(request.model, team_policy=ctx.auth.routing_policy)
+        if ctx.ab_model:  # the A/B arm's model first; the policy's order stays as the fallback
+            first = [m for m in plan.candidates if m.name == ctx.ab_model]
+            plan = replace(plan, candidates=first + [m for m in plan.candidates if m.name != ctx.ab_model])
         if ctx.no_fallback:  # only the first choice: if it fails, the caller hears about it
             plan = replace(plan, candidates=plan.candidates[:1])
         ctx.policy, ctx.routed = plan.policy, plan.routed

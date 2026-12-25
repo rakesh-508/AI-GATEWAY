@@ -9,12 +9,14 @@ import PromptsPage from "./pages/Prompts";
 import EvalsPage from "./pages/Evals";
 import TracesPage from "./pages/Traces";
 import AgentPage from "./pages/Agent";
+import ExperimentsPage from "./pages/Experiments";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "◔" },
   { to: "/teams", label: "Teams & keys", icon: "◎" },
   { to: "/prompts", label: "Prompts", icon: "✎" },
   { to: "/evals", label: "Evals", icon: "✓" },
+  { to: "/experiments", label: "A/B tests", icon: "⚖" },
   { to: "/traces", label: "Traces", icon: "≡" },
   { to: "/agent", label: "Refund agent", icon: "☏" },
 ];
@@ -50,6 +52,7 @@ export default function App() {
           <Route path="/teams/:id" element={<TeamDetailPage />} />
           <Route path="/prompts" element={<PromptsPage />} />
           <Route path="/evals" element={<EvalsPage />} />
+          <Route path="/experiments" element={<ExperimentsPage />} />
           <Route path="/traces" element={<TracesPage />} />
           <Route path="/agent" element={<AgentPage />} />
           <Route path="*" element={<Navigate to="/" />} />

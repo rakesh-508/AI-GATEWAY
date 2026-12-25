@@ -75,6 +75,8 @@ def cache_key(request: ChatCompletionRequest, ctx: RequestContext, opt_out: bool
         "history": request.messages[:-1],
         "settings": {k: v for k, v in payload.items() if k not in _IGNORED},
     }
+    if ctx.ab_model:  # Step 19: each A/B arm keeps its own answers, or the comparison would be mixed up
+        context["ab_model"] = ctx.ab_model
     context_hash = hashlib.sha256(json.dumps(context, sort_keys=True, default=str).encode()).hexdigest()
     question = " ".join(question.split())
     return CacheKey(context_hash, question, numbers_in(question)), ""

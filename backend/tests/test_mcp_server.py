@@ -73,7 +73,7 @@ def test_initialize_and_list_read_only_tools(admin):
 
     tools = {t["name"]: t for t in rpc(admin, "tools/list").json()["result"]["tools"]}
     assert {"spend_by_team", "latency_and_errors", "recent_errors", "list_teams", "team_overview",
-            "prompts_overview", "latest_eval", "cache_hit_rates"} <= set(tools)
+            "prompts_overview", "latest_eval", "cache_hit_rates", "ab_test_results"} <= set(tools)
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())  # an assistant can look, never change
 
 
@@ -143,3 +143,21 @@ def test_prompts_and_latest_eval(admin, client):
 
     latest = rpc(admin, "tools/call", {"name": "latest_eval", "arguments": {"team_name": name, "prompt_name": "greet"}})
     assert latest.json()["result"]["structuredContent"]["latest_run"] is None  # no eval yet: says so plainly
+
+
+def test_ab_test_results(admin, client):
+    name = f"mcp-ab-{uuid.uuid4().hex[:6]}"
+    team_id = new_team(client, name)
+
+    def call(**arguments):
+        result = rpc(admin, "tools/call", {"name": "ab_test_results", "arguments": arguments}).json()["result"]
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    assert call(team_name=name)["ab_test"] is None
+    admin.post("/api/ab-tests", headers={"Authorization": "Bearer test-admin"},
+               json={"team_id": str(team_id), "name": "cheaper", "control_model": "groq/gpt-oss-20b",
+                     "variant_model": "gemini/flash-lite", "variant_percent": 30})
+    test = call(team_name=name)["ab_test"]
+    assert test["name"] == "cheaper" and test["status"] == "running" and test["variant_percent"] == 30
+    assert test["verdict"]["decision"] == "collecting_data"

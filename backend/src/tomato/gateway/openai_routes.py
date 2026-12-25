@@ -2,12 +2,15 @@
 
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from tomato.gateway.chat_service import StreamHandle
 from tomato.gateway.context import RequestContext, arrival_time
@@ -18,6 +21,7 @@ from tomato.gateway.resilience.fallback import Attempt
 from tomato.gateway.routing.router import RoutePlan
 from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import GatewayError
+from tomato.shared.models import TraceFeedback
 from tomato.traces.model import build_trace
 
 router = APIRouter(prefix="/v1", tags=["openai-compatible"])
@@ -62,6 +66,7 @@ async def chat_completions(
                     **_debug_headers(handle.provider, handle.model.name, handle.plan, handle.attempts),
                     **_pii_header(ctx),
                     **_prompt_header(ctx),
+                    **_ab_header(ctx),
                     "X-Tomato-First-Chunk-Ms": f"{handle.first_chunk_ms:.0f}",
                     "Server-Timing": ctx.server_timing(),
                     "Cache-Control": "no-cache",
@@ -82,6 +87,7 @@ async def chat_completions(
     response.headers.update(_debug_headers(outcome.result.provider, outcome.model.name, outcome.plan, outcome.attempts))
     response.headers.update(_pii_header(ctx))
     response.headers.update(_prompt_header(ctx))
+    response.headers.update(_ab_header(ctx))
     response.headers["X-Tomato-Provider-Latency-Ms"] = f"{outcome.result.latency_ms:.0f}"
     response.headers["X-Tomato-Cost-Inr"] = f"{outcome.cost_inr:.6f}"  # what this request cost the team
     if outcome.schema:
@@ -145,9 +151,41 @@ def _pii_header(ctx: RequestContext) -> dict[str, str]:
     return {"X-Tomato-Pii-Redacted": ", ".join(f"{k}={v}" for k, v in sorted(ctx.pii_redacted.items()))}
 
 
+def _ab_header(ctx: RequestContext) -> dict[str, str]:
+    """Step 19: which A/B experiment and arm chose the model, e.g. "cheaper-model:variant"."""
+    if ctx.ab_arm and ctx.auth.ab_test:
+        return {"X-Tomato-AB": f"{ctx.auth.ab_test.name}:{ctx.ab_arm}"}
+    return {}
+
+
 def _prompt_header(ctx: RequestContext) -> dict[str, str]:
     """Which registry prompt version answered, e.g. "refund-decision@v2"."""
     return {"X-Tomato-Prompt": f"{ctx.prompt_name}@v{ctx.prompt_version}"} if ctx.prompt_name else {}
+
+
+class FeedbackRequest(BaseModel):
+    request_id: uuid.UUID = Field(description="The X-Request-Id of the answer being rated")
+    score: Literal[1, -1] = Field(description="1 = good answer (thumbs up), -1 = bad answer (thumbs down)")
+    comment: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/feedback", status_code=202)
+async def feedback(body: FeedbackRequest, auth: AuthDep, request: Request) -> dict:
+    """Step 19: an app's user rates one answer. This is the quality signal for A/B tests ("online metrics").
+
+    Stored by request id with the CALLER's team: a team can rate only its own requests (the report joins
+    on team too), and rating again replaces the earlier score. The trace row may not exist yet (traces
+    are written asynchronously), which is why feedback has its own table.
+    """
+    stmt = pg_insert(TraceFeedback).values(request_id=body.request_id, team_id=auth.team_id, score=body.score,
+                                           comment=body.comment)
+    stmt = stmt.on_conflict_do_update(index_elements=["request_id"],
+                                      set_={"score": stmt.excluded.score, "comment": stmt.excluded.comment,
+                                            "team_id": stmt.excluded.team_id})
+    async with request.app.state.sessionmaker() as session:
+        await session.execute(stmt)
+        await session.commit()
+    return {"request_id": str(body.request_id), "score": body.score, "status": "recorded"}
 
 
 @router.get("/cache/stats")

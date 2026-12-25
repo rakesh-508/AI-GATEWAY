@@ -75,6 +75,8 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
         "prompt_name": ctx.prompt_name,
         "prompt_version": ctx.prompt_version,
         "session_id": ctx.session_id,
+        "ab_test_id": str(ctx.auth.ab_test.id) if ctx.ab_arm and ctx.auth.ab_test else None,
+        "ab_arm": ctx.ab_arm,
         "input_preview": safe_preview(_last_message_text(messages)),
         "output_preview": safe_preview(ctx.output_text),
     }

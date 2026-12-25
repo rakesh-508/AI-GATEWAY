@@ -91,4 +91,10 @@ def build_server(get_sessionmaker: Callable[[], async_sessionmaker]) -> MCPServe
         """The newest eval run for a prompt: accuracy, latency and ₹ per (version, model), and the winner."""
         return await run(q.latest_eval, team_name, prompt_name)
 
+    @mcp.tool(annotations=READ_ONLY)
+    async def ab_test_results(team_name: str) -> dict[str, Any]:
+        """A team's A/B test (the running one, else the latest): control vs variant model on real traffic.
+        Per arm: requests, p50/p95 latency, error rate, ₹ per request, 👍 rate; plus a verdict with p-values."""
+        return await run(q.ab_test_results, team_name)
+
     return mcp

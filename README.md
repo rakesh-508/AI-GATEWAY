@@ -67,8 +67,8 @@ Things to try in the UI:
 | G1 | Admin UI (React) | ✅ | [15](docs/steps/15-admin-ui.md) |
 | G2 | Load test: 50 concurrent streams, p95 overhead < 50 ms | ✅ gateway-measured p95 **32–36 ms** on the 2-vCPU server; ⚠ the outside view is noisier there (see below) | [16](docs/steps/16-load-test.md) |
 | G3 | Shadow traffic | ❌ not built | |
-| Bonus | MCP server: 8 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
-| Bonus | A/B routing | ❌ not built (evals compare versions offline; there is no live traffic split) | |
+| Bonus | MCP server: 9 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
+| Bonus | A/B routing with online metrics: sticky split of `auto` traffic between two models, 👍/👎 feedback, per-arm p50/p95, errors, ₹, verdict with significance test; admin page + MCP tool | ✅ | [19](docs/steps/19-ab-routing.md) |
 | Bonus | Hindi PII | ◐ partial: Devanagari digits (९८७६…) in phones and Aadhaar; no Hindi names or words | [08](docs/steps/08-guardrails.md) |
 
 ### G2 load test (official run on the live server)
@@ -100,20 +100,22 @@ Before the fixes, the server run gave p95 60–64 ms. Details: [docs/steps/16-lo
 |---|---|---|
 | `POST /v1/chat/completions` | `Bearer <team key>` | OpenAI-compatible chat: `stream`, `tools`, `response_format` (json_object / json_schema), `prompt` (registry) |
 | `GET /v1/models` | Bearer | the model catalog |
+| `POST /v1/feedback` | `Bearer <team key>` | `{request_id, score: 1 \| -1, comment?}`: rate an answer (feeds A/B metrics) |
 | `POST /api/eval/team` | none (test hook, `ENABLE_EVAL_HOOKS=true`) | body `{rpm?, budget_inr?, blocked_topics?}` → `{api_key}` |
 | `GET /api/eval/providers` | none (test hook) | configured providers |
 | `GET /healthz` | none | liveness |
-| `/api/*` (teams, keys, prompts, evals, dashboard, traces, agent) | `Bearer <ADMIN_TOKEN>` | control plane, used by the admin UI |
+| `/api/*` (teams, keys, prompts, evals, A/B tests, dashboard, traces, agent) | `Bearer <ADMIN_TOKEN>` | control plane, used by the admin UI |
 | `POST /mcp` | `Bearer <ADMIN_TOKEN>` | MCP server (streamable HTTP): read-only platform questions |
 
 **Request headers**
 - `X-Tomato-Chaos: fail-provider=<name>`: the gateway treats that provider as failing for this one request.
-- `X-Tomato-Session`: groups an agent's calls in the traces.
+- `X-Tomato-Session`: groups an agent's calls in the traces, and keeps a conversation in one A/B arm.
 
 **Response headers** (`X-Tomato-*`):
 - `Model`, `Provider`, `Policy`, `Routed`, `Fallback`, `Attempts`: which model answered and how it was chosen.
 - `Cache`, `Cache-Similarity`: whether the cache answered, and how close the match was.
 - `Cost-Inr`, `Provider-Latency-Ms`, `First-Chunk-Ms`: cost and timing.
+- `AB`: `<experiment>:<control|variant>` when the request took part in an A/B test.
 - `Pii-Redacted`, `Schema`, `Prompt`: what the guardrails and the prompt registry did.
 
 Also `X-Request-Id`, and `Server-Timing` (per-stage ms).
@@ -157,7 +159,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **339 passed, 1 xfailed**.
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **351 passed, 1 xfailed**.
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy

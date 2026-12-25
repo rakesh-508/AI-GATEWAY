@@ -16,7 +16,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tomato.shared.errors import NotFoundError
-from tomato.shared.models import ApiKey, EvalRun, Prompt, PromptPromotion, PromptVersion, Team
+from tomato.shared.models import ABTest, ApiKey, EvalRun, Prompt, PromptPromotion, PromptVersion, Team
 
 IST = timezone(timedelta(hours=5, minutes=30))
 Period = Literal["today", "yesterday", "last_24_hours", "last_7_days", "this_month"]
@@ -231,3 +231,19 @@ async def latest_eval(session: AsyncSession, team_name: str, prompt_name: str) -
         "status": run.status, "versions": run.versions, "models": run.models,
         "created_at": run.created_at.astimezone(IST).isoformat(timespec="seconds"),
         "summary": run.summary, "error": run.error}}
+
+
+# ------------------------------------------------------------------------------------------ A/B tests
+
+async def ab_test_results(session: AsyncSession, team_name: str) -> dict[str, Any]:
+    """The team's running A/B test, or its latest one: online metrics per arm and the verdict."""
+    from tomato.traces.ab_report import experiment_report  # local: keeps this module light to import
+
+    team_id = uuid.UUID(await _team_id(session, team_name))
+    test_id = (await session.execute(select(ABTest.id).where(ABTest.team_id == team_id)
+                                     .order_by((ABTest.status == "running").desc(), ABTest.created_at.desc())
+                                     .limit(1))).scalar_one_or_none()
+    if test_id is None:
+        return {"team": team_name, "ab_test": None, "note": "This team has never run an A/B test."}
+    report = await experiment_report(session, test_id)
+    return {"team": team_name, "ab_test": _clean(report)}

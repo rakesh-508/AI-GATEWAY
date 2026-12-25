@@ -75,8 +75,10 @@ The pieces are already separate processes, so splitting further later is a deplo
  ③ Limits         ONE Redis pipeline: sliding-window RPM (Lua) + this month's ₹/token spend   → 429
  ④ Blocked topics whole-word match on what the END USER wrote                                  → 400
  ⑤ PII redaction  phone / email / Aadhaar / PAN / GSTIN → [PHONE_1] …  (nothing after this sees PII)
+ ⑤b A/B arm      team has a running experiment + routed request → hash(session/user) picks the arm
+                  (no I/O: the experiment rides in the auth cache)
  ⑥ Cache          exact (Redis GET) → meaning (embed + pgvector, same team + same context)    → hit: done
- ⑦ Route          policy ranks the models: cheapest / fastest (live p50) / best_quality
+ ⑦ Route          policy ranks the models: cheapest / fastest (live p50) / best_quality; the A/B arm's model goes first
  ⑧ Call           FallbackRunner: for each ranked model whose breaker allows it,
                   try (retry 5xx/timeout/network with backoff + jitter), else the next model
  ⑨ Answer         JSON-schema check + one repair try (non-stream) │ stream: pass chunks through
@@ -109,7 +111,8 @@ time went. The load test reads both.
 ```
 teams ──< api_keys                     teams ──< prompts ──< prompt_versions (immutable)
   │                                                  └──< prompt_promotions (history)
-  ├──< traces (one row per LLM request)
+  ├──< traces (one row per LLM request) ──< trace_feedback (👍/👎)
+  ├──< ab_tests (one running per team)
   ├──< eval_datasets ──< eval_cases
   │          └──< eval_runs ──< eval_results
   └──< cache_entries (pgvector 768-d, per team)        agent_orders (refund agent's demo shop)
@@ -119,9 +122,11 @@ teams ──< api_keys                     teams ──< prompts ──< prompt_
 |---|---|
 | `teams` | `name`, `budget_inr`, `token_budget`, `blocked_topics[]`, `routing_policy`, `cache_enabled`, `cache_threshold`, `cache_ttl_s` |
 | `api_keys` | `team_id`, `key_hash` (SHA-256, unique), `key_prefix` (shown in UI), `rpm_limit`, `is_active`. The plain key is shown once and never stored |
-| `traces` | `id` = request id, `team_id`, `requested_model`, `policy`, `model`, `provider`, `status_code`, `error_code`, tokens, `cost_inr`, `latency_ms`, `provider_ms`, `overhead_ms`, `first_chunk_ms`, `cache_hit`, `fallback`, `attempts[]`, `pii_redacted{}`, `schema_status`, `prompt_name/version`, `session_id`, redacted input/output previews |
+| `traces` | `id` = request id, `team_id`, `requested_model`, `policy`, `model`, `provider`, `status_code`, `error_code`, tokens, `cost_inr`, `latency_ms`, `provider_ms`, `overhead_ms`, `first_chunk_ms`, `cache_hit`, `fallback`, `attempts[]`, `pii_redacted{}`, `schema_status`, `prompt_name/version`, `session_id`, `ab_test_id`, `ab_arm`, redacted input/output previews |
 | `prompts` / `prompt_versions` / `prompt_promotions` | `live_version` pointer; versions never change; every promote/rollback is logged with a reason |
 | `eval_*` | dataset → cases (variables + expected) → runs (a job queue: `queued → running → done / failed`; a run stuck in `running` for 30 min is picked up again) → results (answer, score, cost, latency) |
+| `ab_tests` | `team_id`, `control_model`, `variant_model`, `variant_percent` (1–99), `status` running/stopped; a partial unique index allows one running test per team |
+| `trace_feedback` | `request_id` (PK, one score per request, re-rating replaces it), `team_id`, `score` ±1, `comment` |
 | `cache_entries` | `team_id`, `context_hash`, `embedding vector(768)`, `response`, `expires_at` (DB clock) |
 
 ### Redis (fast, shared between gateway workers)
