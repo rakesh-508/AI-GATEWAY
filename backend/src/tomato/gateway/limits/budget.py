@@ -24,8 +24,6 @@ from decimal import Decimal
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from tomato.gateway.context import RequestContext
-from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.shared.errors import BudgetExceededError
 
 log = logging.getLogger(__name__)
@@ -51,7 +49,14 @@ class UsageMeter:
 
     async def spent(self, team_id: uuid.UUID) -> tuple[Decimal, int]:
         """(₹ spent, tokens used) this month."""
-        values = await self._redis.hmget(self._key(team_id), "inr_micro", "tokens")
+        return self.parse_spent(await self._redis.hmget(self._key(team_id), "inr_micro", "tokens"))
+
+    def queue_spent(self, pipe, team_id: uuid.UUID) -> None:
+        """Same read, added to a shared pipeline (LimitsCheck); parse the answer with parse_spent()."""
+        pipe.hmget(self._key(team_id), "inr_micro", "tokens")
+
+    @staticmethod
+    def parse_spent(values) -> tuple[Decimal, int]:
         inr_micro, tokens = (int(v or 0) for v in values)
         return Decimal(inr_micro) / MICRO, tokens
 
@@ -69,29 +74,20 @@ class UsageMeter:
             log.error("Could not record usage for team %s (₹%s, %s tokens)", team_id, cost_inr, tokens, exc_info=True)
 
 
-class BudgetCheck:
-    """A pre-call check (Chain of Responsibility, like RateLimitCheck)."""
+def has_budget(auth) -> bool:
+    return auth.budget_inr is not None or auth.token_budget is not None
 
-    def __init__(self, meter: UsageMeter):
-        self._meter = meter
 
-    async def check(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
-        auth = ctx.auth
-        if auth.budget_inr is None and auth.token_budget is None:
-            return  # no limits set for this team
-        try:
-            spent_inr, spent_tokens = await self._meter.spent(auth.team_id)
-        except RedisError:
-            log.warning("Budget store unavailable (Redis error); allowing request", exc_info=True)
-            return  # fail open, same reasoning as the rate limiter
-
-        if auth.budget_inr is not None and spent_inr >= auth.budget_inr:
-            raise BudgetExceededError(
-                f"Monthly budget of ₹{auth.budget_inr} reached for team '{auth.team_name}' "
-                f"(spent ₹{spent_inr:.4f}). Ask an admin to raise it."
-            )
-        if auth.token_budget is not None and spent_tokens >= auth.token_budget:
-            raise BudgetExceededError(
-                f"Monthly token budget of {auth.token_budget} reached for team '{auth.team_name}' "
-                f"(used {spent_tokens})."
-            )
+def enforce_budget(auth, spent_inr: Decimal, spent_tokens: int) -> None:
+    """Stop the request (429 budget_exceeded) if the team has used up its ₹ or token budget this month.
+    Called by LimitsCheck (gateway/limits/checks.py) before the provider is called."""
+    if auth.budget_inr is not None and spent_inr >= auth.budget_inr:
+        raise BudgetExceededError(
+            f"Monthly budget of ₹{auth.budget_inr} reached for team '{auth.team_name}' "
+            f"(spent ₹{spent_inr:.4f}). Ask an admin to raise it."
+        )
+    if auth.token_budget is not None and spent_tokens >= auth.token_budget:
+        raise BudgetExceededError(
+            f"Monthly token budget of {auth.token_budget} reached for team '{auth.team_name}' "
+            f"(used {spent_tokens})."
+        )

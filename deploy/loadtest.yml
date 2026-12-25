@@ -1,0 +1,67 @@
+# G2 load test ON THE SERVER, next to the live site but fully separate from it:
+# its own throwaway Postgres + Redis, a mock LLM instead of Groq (no quota used, no cost), no ports opened.
+#
+#   cd /opt/tomato
+#   LT="docker compose -p tomato-lt -f deploy/loadtest.yml"
+#   $LT up -d lt-postgres lt-redis lt-mock && $LT run --rm lt-migrate
+#   $LT up -d lt-gateway lt-worker && $LT run --rm lt-run        # → docs/load-test-latest.json
+#   $LT down -v                                                   # removes everything, incl. its data
+#
+# Same image and the same gateway command as production (2 workers). The server has 2 vCPUs shared by the
+# gateway, the mock, the load generator and the (idle) live site, so this is a pessimistic measurement.
+
+x-env: &env
+  DATABASE_URL: postgresql://tomato:loadtest@lt-postgres:5432/tomato
+  REDIS_URL: redis://lt-redis:6379/0
+  GROQ_BASE_URL: http://lt-mock:9000/v1
+  GROQ_API_KEY: mock
+  GEMINI_API_KEY: ""
+  SEMANTIC_CACHE: "false"
+  ENABLE_EVAL_HOOKS: "true"
+  LOG_LEVEL: WARNING
+
+x-app: &app
+  image: ${LT_IMAGE:-tomato:latest}  # LT_IMAGE=tomato:next tests a new build before it goes live
+  environment: *env
+
+services:
+  lt-postgres:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: tomato, POSTGRES_PASSWORD: loadtest, POSTGRES_DB: tomato }
+    command: ["postgres", "-c", "max_connections=200"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"], interval: 3s, timeout: 3s, retries: 20 }
+
+  lt-redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, timeout: 3s, retries: 20 }
+
+  lt-mock:
+    <<: *app
+    command: ["uvicorn", "tomato.loadtest.mock_llm:app", "--host", "0.0.0.0", "--port", "9000",
+              "--workers", "1", "--log-level", "warning"]
+
+  lt-migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    depends_on: { lt-postgres: { condition: service_healthy } }
+    profiles: ["tools"]
+
+  lt-gateway:
+    <<: *app
+    command: ["uvicorn", "tomato.gateway.app:app", "--host", "0.0.0.0", "--port", "8000",
+              "--workers", "2", "--log-level", "warning"]
+    depends_on: [lt-mock, lt-postgres, lt-redis]
+
+  lt-worker:
+    <<: *app
+    command: ["python", "-m", "tomato.traces.worker"]
+    depends_on: [lt-postgres, lt-redis]
+
+  lt-run:
+    <<: *app
+    user: root  # to write the result file into the mounted docs/ folder
+    volumes: ["../docs:/out"]
+    command: ["python", "-m", "tomato.loadtest.run", "--gateway", "http://lt-gateway:8000", "--mock", "http://lt-mock:9000",
+              "--concurrency", "50", "--requests", "1000", "--out", "/out/load-test-latest.json"]
+    depends_on: [lt-gateway, lt-mock]
+    profiles: ["tools"]

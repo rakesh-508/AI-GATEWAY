@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     breaker_cooldown_s: float = 30.0      # how long it stays open before one test call
 
     # Semantic cache (Step 10). Per-team on/off, threshold and TTL live on the team row.
+    # Keep the auth version in memory via Redis pub/sub (no Redis round trip per request). Tests turn it off
+    # so a change made by the test is seen with certainty on the very next request (pub/sub takes ~1 ms).
+    auth_version_watch: bool = True
     semantic_cache: bool = True            # master switch for the whole gateway
 
     # Control plane (Step 11): admins send "Authorization: Bearer <ADMIN_TOKEN>". Empty = admin API locked.

@@ -42,7 +42,9 @@ if [ ! -d "$APP_DIR/.git" ]; then git clone "$REPO" "$APP_DIR"; else git -C "$AP
 
 echo "==> Daily database backup at 02:30 (keeps 7 days)"
 sudo mkdir -p /opt/tomato-backups && sudo chown "$USER":"$USER" /opt/tomato-backups
-( crontab -l 2>/dev/null | grep -v tomato-backup; echo "30 2 * * * bash $APP_DIR/deploy/backup.sh >> /opt/tomato-backups/backup.log 2>&1 # tomato-backup" ) | crontab -
+# a new server has no crontab yet: "crontab -l" fails and grep may find nothing, both fine here
+{ crontab -l 2>/dev/null | grep -v tomato-backup || true
+  echo "30 2 * * * bash $APP_DIR/deploy/backup.sh >> /opt/tomato-backups/backup.log 2>&1 # tomato-backup"; } | crontab -
 
 cat <<MSG
 

@@ -6,6 +6,8 @@ create_app() is an "application factory": it builds and returns a new app.
 Tests call it with their own Settings, and each step registers its routers here.
 """
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,8 +24,8 @@ from tomato.gateway.cache.semantic import SemanticCache
 from tomato.gateway.prompts import PromptResolver
 from tomato.gateway.catalog import DEFAULT_MODELS, ModelCatalog
 from tomato.gateway.guardrails.checks import BlockedTopicCheck, PiiRedactionCheck
-from tomato.gateway.limits.budget import BudgetCheck, UsageMeter
-from tomato.gateway.limits.checks import RateLimitCheck
+from tomato.gateway.limits.budget import UsageMeter
+from tomato.gateway.limits.checks import LimitsCheck
 from tomato.gateway.limits.rate_limiter import RateLimiter
 from tomato.gateway.providers.registry import ProviderRegistry, build_registry
 from tomato.gateway.resilience.circuit_breaker import BreakerRegistry
@@ -66,9 +68,10 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         app.state.meter = UsageMeter(app.state.redis)
         app.state.auth_cache = AuthCache(app.state.redis)
         app.state.authenticator = CachedAuthenticator(app.state.sessionmaker, app.state.auth_cache)
+        # Keeps the auth version in memory (Redis pub/sub), so checking a key needs no Redis round trip.
+        watcher = asyncio.create_task(app.state.auth_cache.watch()) if settings.auth_version_watch else None
         app.state.checks = [
-            RateLimitCheck(RateLimiter(app.state.redis)),
-            BudgetCheck(app.state.meter),
+            LimitsCheck(app.state.redis, RateLimiter(app.state.redis), app.state.meter),  # one Redis round trip
             BlockedTopicCheck(),  # before PII: topics must see the real words
             PiiRedactionCheck(),  # last: everything after this (providers, traces) sees only redacted text
         ]
@@ -87,6 +90,10 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
         yield
         # Shutdown: send the last queued traces, then close DB, Redis and provider connections cleanly.
         await app.state.traces.stop()
+        if watcher:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
         if app.state.cache:
             await app.state.cache.drain()
         if hasattr(app.state.embedder, "aclose"):

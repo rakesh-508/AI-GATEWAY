@@ -48,8 +48,45 @@ the provider. Option if needed: stream from providers with `aiohttp` (C parser, 
 **Plan:** run the same `docker-compose.loadtest.yml` on the deployed Linux server (dedicated CPUs) and
 record that number in the README as the official G2 result.
 
+## Official run on the AWS server (25 Dec 2026)
+
+Server: EC2 c7i-flex.large (2 vCPU, 4 GB), Mumbai. `deploy/loadtest.yml` runs next to the live site, with
+its own throwaway Postgres + Redis and the mock LLM: no quota used, live data untouched. Same image and
+gateway command as production (2 workers). 1000 streams, 50 at a time, two runs each.
+
+| | Before fixes | After fixes | Target |
+|---|---|---|---|
+| Gateway overhead (from its traces), p50 | 12–17 ms | **4–5 ms** | |
+| **Gateway overhead (from its traces), p95** | 60–64 ms | **32–36 ms ✅** | < 50 ms |
+| Gateway overhead, p99 | 101–212 ms | 70–80 ms | |
+| Added first-token time seen by the load generator, p95 | +130–155 ms | +56 / +87 ms | < 50 ms |
+| Errors / throughput | 0 / 61 per s | 0 / 65–66 per s | |
+
+**What the server run found.** Overhead was time *waiting for the busy CPU*, not work: the key check took
+8 ms typically but 46 ms at p95. Every await before the provider call is one more wait in the queue.
+Two fixes:
+
+1. **One Redis round trip instead of three before the provider call.**
+   - The auth version is kept in memory, updated by Redis pub/sub (`AuthCache.watch`). If the listener
+     is down, the gateway falls back to a GET per request.
+   - The rate limit and the budget read share one pipeline (`LimitsCheck`). They use EVAL, not EVALSHA,
+     because redis-py adds a SCRIPT EXISTS round trip to pipelines with registered scripts.
+2. **Streams read with aiohttp instead of httpx.** Measured first: 2.1 vs 9 ms of CPU per 23-chunk stream.
+   httpx is still used for non-streaming calls.
+
+**Verdict.** The gateway's own p95 overhead is 32–36 ms, inside the target.
+
+The outside number is still above 50 ms on this box, for two reasons:
+- The load generator shares the same 2 vCPUs. While the gateway works, the generator slows down too,
+  and the comparison counts that as gateway time. Two identical runs gave +56 and +87 ms.
+- The outside number also includes time the inner one can't see: the request waiting in the socket
+  before the app reads it, and writing the first chunk back.
+
+A clean outside number needs the generator on its own machine.
+
 ## Interview line
 "I measured it two ways (outside, against a direct baseline, and inside, with per-stage Server-Timing) so
 each checks the other. It found a DB session held for whole streams, a DB query per request, and a small
 keep-alive pool; all fixed. On my laptop the result is noise-bound, so the official number comes from
-dedicated hardware."
+dedicated hardware. On the 2-vCPU AWS server, the inner p95 went from 60 to 32–36 ms after cutting two Redis
+round trips and switching stream reading to aiohttp: both found by measuring, not guessing."

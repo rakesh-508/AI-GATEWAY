@@ -8,12 +8,19 @@ Pattern: Template Method. chat() fixes the steps, always in this order:
 Subclasses (GroqProvider, GeminiProvider) override only the small steps where their provider differs.
 
 stream() follows the same steps, but reads the answer piece by piece (Server-Sent Events).
+
+Two HTTP libraries, on purpose:
+- httpx for chat() (one request, one answer): simple, and tests can fake the network with MockTransport.
+- aiohttp for stream(): it reads each streamed line with ~4x less CPU than httpx (measured: 2.1 vs 9 ms of
+  CPU per 23-chunk stream). On the 2-vCPU server that CPU is what the G2 load test's p95 was waiting for.
 """
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
 
+import aiohttp
 import httpx
 
 from tomato.gateway.providers.base import ChatResult, LLMProvider, ProviderError, Usage
@@ -24,6 +31,10 @@ class OpenAICompatibleProvider(LLMProvider):
         timeout_s: float = 60.0, http_client: httpx.AsyncClient | None = None,
     ):
         self.name = name
+        self._stream_url = base_url.rstrip("/") + "/chat/completions"
+        self._api_key = api_key
+        self._timeout_s = timeout_s
+        self._session: aiohttp.ClientSession | None = None  # for stream(); made on first use (needs the event loop)
         # One HTTP client per provider, reused for every request. It keeps connections open
         # (keep-alive), which saves the TLS handshake (~100 ms) on each call.
         self._client = http_client or httpx.AsyncClient(
@@ -61,26 +72,43 @@ class OpenAICompatibleProvider(LLMProvider):
         body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
 
         try:
-            async with self._client.stream("POST", "/chat/completions", json=body) as response:
-                if response.status_code >= 400:
-                    await response.aread()  # read the error body, so we can show the provider's message
-                    raise self._error_from_response(response)
+            async with self._stream_session().post(self._stream_url, json=body) as response:
+                if response.status >= 400:
+                    # read the error body, so we can show the provider's message (same parsing as chat())
+                    error = httpx.Response(response.status, content=await response.read(),
+                                           headers={"content-type": response.headers.get("content-type", "")})
+                    raise self._error_from_response(error)
 
                 # SSE format: lines like  "data: {...json...}"  and a final  "data: [DONE]"
-                async for line in response.aiter_lines():
+                async for raw in response.content:  # one line at a time
+                    line = raw.decode("utf-8").strip()
                     if not line.startswith("data:"):
                         continue  # blank lines separate events; ": ..." lines are comments/keep-alives
                     data = line[len("data:"):].strip()
                     if data == "[DONE]":
                         return
                     yield json.loads(data)
-        except httpx.TimeoutException as exc:
+        except (asyncio.TimeoutError, aiohttp.ServerTimeoutError) as exc:
             raise ProviderError(self.name, "Stream timed out", status_code=None, retryable=True, kind="timeout") from exc
-        except httpx.TransportError as exc:
+        except aiohttp.ClientError as exc:
             raise ProviderError(self.name, f"Network error: {exc}", status_code=None, retryable=True, kind="network") from exc
+
+    def _stream_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                # same meaning as httpx's: 5 s to connect, then at most timeout_s of silence between pieces
+                timeout=aiohttp.ClientTimeout(total=None, sock_connect=5.0, sock_read=self._timeout_s),
+                # same pool as httpx: keep connections open (no TLS handshake per stream)
+                connector=aiohttp.TCPConnector(limit=200, keepalive_timeout=60),
+                read_bufsize=2**20,  # one SSE line may be big (a long tool-call argument); default limit is 64 KB
+            )
+        return self._session
 
     async def aclose(self) -> None:
         await self._client.aclose()
+        if self._session is not None:
+            await self._session.close()
 
     # ---- steps subclasses may override ----
 

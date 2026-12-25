@@ -83,6 +83,24 @@ Suite: **326 passed, 1 xfailed**.
 
 **Bug found by the trial.** The seed's `promote` failed with "no version 1" because the session cached the prompt with an empty version list. It now promotes in a fresh session, the way each API request gets its own.
 
+## Live (25 Dec 2026)
+
+`https://3-6-66-101.sslip.io`: EC2 c7i-flex.large, Ubuntu 26.04, 30 GB gp3, Elastic IP 3.6.66.101.
+
+The same checks as the laptop trial pass over the public link:
+- Let's Encrypt certificate, HTTP→HTTPS redirect;
+- chat, streaming, chaos fallback;
+- admin API (with and without the token);
+- refund agent;
+- traces.
+
+Found during setup:
+- **The backup cron step failed on a brand-new server.** There is no crontab yet, so `crontab -l` fails
+  under `set -o pipefail`. Fixed in `server-setup.sh`.
+- **`deploy/loadtest.yml`:** the G2 load test runs on the server next to the live site, separately (own DB,
+  mock LLM). `LT_IMAGE=tomato:next` tests a new build before it goes live. Results are in
+  `docs/steps/16-load-test.md`.
+
 ## Interview lines
 
 - "One server and Compose on purpose. 40 teams of internal traffic fits on 2 vCPU. The images are the same ones you'd hand to ECS or Kubernetes later, with no code change: managed Postgres and Redis are a URL change."

@@ -61,9 +61,24 @@ class RateLimiter:
 
     async def check(self, key_id: str, limit_per_minute: int) -> RateLimitDecision:
         now_ms = int(time.time() * 1000)
-        allowed, remaining, retry_ms = await self._script(
+        result = await self._script(
             keys=[f"ratelimit:{key_id}"],
             args=[now_ms, WINDOW_MS, limit_per_minute, uuid.uuid4().hex],
         )
+        return self.decision(result, limit_per_minute)
+
+    @staticmethod
+    def queue(pipe, key_id: str, limit_per_minute: int) -> None:
+        """Add this check to a shared Redis pipeline (LimitsCheck), to be answered in the same round trip.
+
+        EVAL, not EVALSHA: redis-py checks a pipeline's registered scripts with an extra SCRIPT EXISTS
+        round trip on every execute, which is the very thing the pipeline is meant to save. Redis caches
+        the compiled script by its hash, so sending the ~500-byte text each time costs next to nothing."""
+        pipe.eval(_SLIDING_WINDOW, 1, f"ratelimit:{key_id}",
+                  int(time.time() * 1000), WINDOW_MS, limit_per_minute, uuid.uuid4().hex)
+
+    @staticmethod
+    def decision(result, limit_per_minute: int) -> RateLimitDecision:
+        allowed, remaining, retry_ms = result
         retry_after_s = max(1, -(-int(retry_ms) // 1000)) if not allowed else 0  # round up to whole seconds
         return RateLimitDecision(bool(allowed), limit_per_minute, int(remaining), retry_after_s)

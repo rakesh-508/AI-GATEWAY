@@ -89,3 +89,54 @@ def test_ttl_and_size_limits():
     assert cache.stats()["entries"] <= 2
     assert cache.get("c", 1) is not None and cache.get("c", 2) is None   # version changed → miss
     assert AUTH_VERSION_KEY == "auth:version"
+
+
+# ---- G2 fix: the version is kept in memory via Redis pub/sub, so a key check needs no Redis round trip ----
+
+async def _wait_for(condition, timeout_s: float = 2.0) -> bool:
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while asyncio.get_running_loop().time() < deadline:
+        if condition():
+            return True
+        await asyncio.sleep(0.01)
+    return condition()
+
+
+async def test_watcher_keeps_the_version_in_memory_and_falls_back_when_stopped():
+    redis, publisher = create_redis(TEST_REDIS_URL), create_redis(TEST_REDIS_URL)
+    cache = AuthCache(redis)
+    task = asyncio.create_task(cache.watch())
+    try:
+        assert await _wait_for(lambda: cache.watching)
+        before = await cache.version()
+        await bump(publisher)  # e.g. the control plane revoking a key
+        assert await _wait_for(lambda: cache._live_version == before + 1)
+        assert await cache.version() == before + 1  # from memory
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert not cache.watching                       # stopped → back to asking Redis per request
+    await bump(publisher)
+    assert await cache.version() == before + 2      # ...which still sees every change
+    await redis.aclose()
+    await publisher.aclose()
+
+
+def test_with_the_watcher_on_a_revoked_key_still_fails_right_away(settings, fake_providers, api_key):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from tomato.gateway.app import create_app
+    from tomato.gateway.providers.registry import ProviderRegistry
+
+    watching = settings.model_copy(update={"auth_version_watch": True})
+    with TestClient(create_app(watching, registry=ProviderRegistry(list(fake_providers.values())))) as c:
+        deadline = time.monotonic() + 2
+        while not c.app.state.auth_cache.watching and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert c.app.state.auth_cache.watching
+        assert chat(c, api_key).status_code == 200  # cached
+        query_db("UPDATE api_keys SET is_active = false WHERE key_hash = $1", hash_api_key(api_key))  # + bump
+        time.sleep(0.05)  # pub/sub delivery (~1 ms); in production a change and the next request are never this close
+        assert chat(c, api_key).status_code == 401
