@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from tomato.control_plane.mcp_mount import McpMount, build_mcp_app
 from tomato.control_plane import agent_api, dashboard_api, evals_api, prompts_api, teams_api
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
@@ -33,13 +34,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.redis = create_redis(settings.redis_url)
         # An agent chat makes several LLM calls, so allow a long wait.
         app.state.agent_http = httpx.AsyncClient(base_url=settings.agent_url, timeout=180)
-        yield
+        async with mcp.session_manager.run():  # the MCP server at /mcp (bonus), see mcp_mount.py
+            yield
         await app.state.agent_http.aclose()
         await app.state.redis.aclose()
         await engine.dispose()
 
     app = FastAPI(title="Tomato Control Plane", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+    mcp, mcp_asgi = build_mcp_app(app)
+    app.add_middleware(McpMount, mcp_app=mcp_asgi, settings=settings)
 
     @app.exception_handler(GatewayError)
     async def handle_error(request: Request, exc: GatewayError) -> JSONResponse:
