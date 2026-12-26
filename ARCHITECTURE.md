@@ -74,7 +74,7 @@ The pieces are already separate processes, so splitting further later is a deplo
  ② Prompt         "prompt": {"id","version","variables"} → live version via Redis pointer, text cached forever
  ③ Limits         ONE Redis pipeline: sliding-window RPM (Lua) + this month's ₹/token spend   → 429
  ④ Blocked topics whole-word match on what the END USER wrote                                  → 400
- ⑤ PII redaction  phone / email / Aadhaar / PAN / GSTIN → [PHONE_1] …  (nothing after this sees PII)
+ ⑤ PII redaction  phone / email / Aadhaar / PAN / GSTIN, also in Hindi words → [PHONE_1] …  (nothing after this sees PII)
  ⑤b A/B arm      team has a running experiment + routed request → hash(session/user) picks the arm
                   (no I/O: the experiment rides in the auth cache)
  ⑥ Cache          exact (Redis GET) → meaning (embed + pgvector, same team + same context)    → hit: done
@@ -225,7 +225,7 @@ In order:
 | Rate limits and budgets **fail open** if Redis is down | a Redis blip shouldn't take 40 teams offline | limits briefly unenforced; providers' own limits still apply |
 | Budget checked before, charged after | no reservation round trip | in-flight requests can overshoot; next: reserve an estimate up front |
 | Keyword topic blocking | predictable, ~0 ms, explainable | misses paraphrases; next: embedding classifier (embeddings already exist for the cache) |
-| Regex PII with checksums (Verhoeff) | fast, no false hits on tracking numbers | misses free-text names/addresses; next: NER (e.g. Presidio) in the trace worker, off the hot path |
+| Regex PII with checksums (Verhoeff), plus Hindi / Hinglish / English number words | fast, no false hits on tracking numbers; a run of number words counts only if it spells a valid mobile or Aadhaar | misses free-text names/addresses; next: NER (e.g. Presidio) in the trace worker, off the hot path |
 | JSON-schema repair: one retry | most fixable errors are fixed once; both tries are billed | streams can't be checked |
 | httpx for calls, aiohttp for streams | httpx is simpler and easy to fake in tests; aiohttp reads streams with ~4× less CPU | two HTTP libraries |
 | One EC2 box + Compose + Caddy | cheap (free-plan credits), HTTPS in one line, same images as ECS/K8s later | single point of failure, see 10× |

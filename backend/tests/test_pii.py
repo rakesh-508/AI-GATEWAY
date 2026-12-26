@@ -234,3 +234,79 @@ def test_no_header_when_nothing_was_redacted(client, api_key):
     response = _post(client, api_key, [{"role": "user", "content": "hello"}])
 
     assert "X-Tomato-Pii-Redacted" not in response.headers
+
+
+# ---------------------------------------------------------------- 8. Hindi and spoken numbers (bonus)
+@pytest.mark.parametrize("case, text, expected", [
+    ("H1", "मेरा नंबर नौ आठ सात छह पांच चार तीन दो एक शून्य है", "मेरा नंबर [PHONE_1] है"),
+    ("H2", "mera number nau aath saat chhe paanch chaar teen do ek shunya hai", "mera number [PHONE_1] hai"),
+    ("H3", "call nine eight seven six five, four three two one zero please", "call [PHONE_1] please"),
+    ("H4", "98765 four three two one zero", "[PHONE_1]"),                       # digits and words mixed
+    ("H5", "nine double eight seven six five four three two one", "[PHONE_1]"),  # double = twice
+    ("H6", "डबल नौ आठ सात छह पांच चार तीन दो एक", "[PHONE_1]"),
+    ("H7", "plus nine one nine eight seven six five four three two one zero", "plus [PHONE_1]"),
+    ("H8", "नौ-आठ-सात-छह-पाँच-चार-तीन-दो-एक-शून्य", "[PHONE_1]"),             # hyphens, पाँच spelling
+    ("H9", "aadhaar saat do chhe shunya ek aath ek paanch nau shunya aath do", "aadhaar [AADHAAR_1]"),
+])
+def test_spoken_numbers(case, text, expected):
+    assert redact(text) == expected
+
+
+def test_spoken_number_inside_a_longer_run_of_number_words():
+    # "ek" (order) before and "one" after are number words too; only the 10 that form a mobile go
+    text = "order ek, phone nine eight seven six five four three two one zero, one more thing"
+    assert redact(text) == "order ek, phone [PHONE_1], one more thing"
+
+
+def test_spoken_and_digit_forms_are_the_same_number():
+    assert redact("9876543210 aka nau aath saat chhe paanch chaar teen do ek shunya") == "[PHONE_1] aka [PHONE_1]"
+    assert redact("7260 1815 9082 / saat do chhe shunya ek aath ek paanch nau shunya aath do") == \
+        "[AADHAAR_1] / [AADHAAR_1]"
+
+
+@pytest.mark.parametrize("case, text", [
+    ("HX1", "do teen din mein refund do"),                       # "2 3 days": too few digits
+    ("HX2", "मुझे दो तीन दिन में रिफंड दो"),
+    ("HX3", "I sat at the char table with do friends"),          # Hinglish digit words that are English words
+    ("HX4", "one two three four five six seven eight nine zero"),  # 1234567890: not a mobile
+    ("HX5", "दोस्त नौकरी सातवां"),                                 # words that START like digit words
+    ("HX6", "aadhaar paanch shunya ek chhe chhe ek teen ek aath chhe shunya chaar"),  # bad checksum
+])
+def test_hindi_and_spoken_normal_text_is_left_alone(case, text):
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize("case, text", [
+    ("HE1", "ravi एट gmail डॉट com"),
+    ("HE2", "ravi at the rate gmail dot com"),                   # how many Indians say "@"
+    ("HE3", "ravi at the rate of gmail dot com"),
+    ("HE4", "ravi एट जीमेल डॉट कॉम"),
+])
+def test_email_in_hindi_words(case, text):
+    assert redact(text) == "[EMAIL_1]"
+
+
+def test_email_in_hindi_words_is_the_same_email():
+    assert redact("ravi.kumar@gmail.com or ravi dot kumar at the rate gmail dot com, ravi डॉट kumar एट gmail डॉट com") \
+        == "[EMAIL_1] or [EMAIL_1], [EMAIL_1]"
+
+
+def test_hindi_sentence_with_every_kind():
+    text = "नमस्ते, मेरा नंबर नौ आठ सात छह पांच चार तीन दो एक शून्य, ईमेल ravi एट gmail डॉट com और पैन ABCPK1234L है"
+    assert redact(text) == "नमस्ते, मेरा नंबर [PHONE_1], ईमेल [EMAIL_1] और पैन [PAN_1] है"
+    assert found(text) == {"phone": 1, "email": 1, "pan": 1}
+
+
+def test_trace_preview_hides_spoken_numbers():
+    from tomato.traces.model import safe_preview
+    assert "नौ आठ" not in safe_preview("मेरा नंबर नौ आठ सात छह पांच चार तीन दो एक शून्य है")
+
+
+def test_provider_never_sees_spoken_hindi_pii(client, api_key, fake_providers):
+    text = "रिफंड चाहिए। मेरा नंबर नौ आठ सात छह पांच चार तीन दो एक शून्य, ईमेल ravi एट gmail डॉट com"
+
+    response = _post(client, api_key, [{"role": "user", "content": text}])
+
+    sent = fake_providers["groq"].calls[0][0]["messages"][0]["content"]
+    assert sent == "रिफंड चाहिए। मेरा नंबर [PHONE_1], ईमेल [EMAIL_1]"
+    assert response.headers["X-Tomato-Pii-Redacted"] == "email=1, phone=1"

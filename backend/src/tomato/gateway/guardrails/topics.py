@@ -20,11 +20,17 @@ from functools import lru_cache
 from typing import Any
 
 
+# A letter, in any script. Python's \w misses Hindi vowel signs (ा ो ौ ं), so "दो" would match
+# inside "बादो"; adding the Devanagari block keeps whole-word matching right in Hindi too.
+_LETTER = r"[\w\u0900-\u097F]"
+
+
 @lru_cache(maxsize=1024)
 def _pattern(topic: str) -> re.Pattern[str]:
     words = [re.escape(w) for w in topic.split()]
     # words joined by any whitespace/hyphen; the last word may take a plural s/es
-    return re.compile(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?:e?s)?(?!\w)", re.IGNORECASE)
+    return re.compile(f"(?<!{_LETTER})" + r"[\s-]+".join(words) + f"(?:e?s)?(?!{_LETTER})",
+                      re.IGNORECASE)
 
 
 def user_text(messages: list[dict[str, Any]]) -> str:

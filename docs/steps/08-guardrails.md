@@ -27,7 +27,7 @@ request → rate limit → budget → BLOCKED TOPICS → PII REDACTION → route
 - **Order matters:** longer things that contain shorter ones go first (a GSTIN contains a PAN).
 - **Numbered labels:** `[PHONE_1]`, `[PHONE_2]`. The same value always gets the same label within one request, across all messages, so `+91 98765 43210` and `9876543210` are both `[PHONE_1]`. The model can still say "the second number".
 - **Every role and location is checked:** system, user, assistant and tool messages; string content and text parts; and tool-call arguments.
-- **Devanagari digits** (९८७६५४३२१०) count as digits.
+- **Devanagari digits** (९८७६५४३२१०) count as digits. Numbers and emails in Hindi words came later: see [Step 21](21-hindi-pii.md).
 - **Header:** `X-Tomato-Pii-Redacted: phone=2, email=1`. It shows counts only, never the values.
 
 **Trade-offs**

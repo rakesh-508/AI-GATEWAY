@@ -69,7 +69,7 @@ Things to try in the UI:
 | G3 | Shadow traffic: a sample of a team's real requests is copied to a candidate model in the background (never billed to the team, never slows the user); report: agreement with production, p50/p95 and ₹ of both, the biggest disagreements, a verdict; admin page + MCP tool | ✅ | [20](docs/steps/20-shadow-traffic.md) |
 | Bonus | MCP server: 10 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
 | Bonus | A/B routing with online metrics: sticky split of `auto` traffic between two models, 👍/👎 feedback, per-arm p50/p95, errors, ₹, verdict with significance test; admin page + MCP tool | ✅ | [19](docs/steps/19-ab-routing.md) |
-| Bonus | Hindi PII | ◐ partial: Devanagari digits (९८७६…) in phones and Aadhaar; no Hindi names or words | [08](docs/steps/08-guardrails.md) |
+| Bonus | Hindi PII | ✅ Devanagari digits (९८७६…); phone and Aadhaar numbers spoken digit by digit in Hindi, Hinglish or English ("नौ आठ सात…", "nau aath saat…", "double nine"); emails in Hindi words ("ravi एट gmail डॉट com", "at the rate"); Hindi blocked topics. Not covered: names and addresses | [21](docs/steps/21-hindi-pii.md) |
 
 ### G2 load test (official run on the live server)
 
@@ -160,7 +160,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **361 passed, 1 xfailed**.
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **392 passed, 1 xfailed**.
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy

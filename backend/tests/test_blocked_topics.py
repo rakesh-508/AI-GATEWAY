@@ -94,3 +94,25 @@ def test_topic_check_sees_words_before_pii_redaction(client):
     key = _team_key(client, ["phone number"])
 
     assert _post(client, key, "change my phone number to 9876543210").status_code == 400
+
+
+# ---------------------------------------------------------------- Hindi topics (bonus)
+HINDI = ("क्रिप्टो", "सट्टा", "दो")
+
+
+@pytest.mark.parametrize("text, topic", [
+    ("क्या मुझे क्रिप्टो खरीदना चाहिए?", "क्रिप्टो"),
+    ("आज सट्टा लगाओ", "सट्टा"),
+    ("मुझे दो", "दो"),
+])
+def test_hindi_topic_blocked(text, topic):
+    assert find_blocked_topic(user(text), HINDI) == topic
+
+
+@pytest.mark.parametrize("text", [
+    "दोस्त ने बताया",   # "दो" at the start of a longer word
+    "बादो",             # "दो" after a vowel sign (ा): Python's \w alone misses it
+    "यह सट्टेबाज़ी है",  # a different word that begins like "सट्टा"
+])
+def test_hindi_topic_whole_words_only(text):
+    assert find_blocked_topic(user(text), HINDI) is None
