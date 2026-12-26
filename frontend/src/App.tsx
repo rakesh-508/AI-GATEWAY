@@ -5,6 +5,7 @@ import Login from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import TeamsPage from "./pages/Teams";
 import TeamDetailPage from "./pages/TeamDetail";
+import PlaygroundPage from "./pages/Playground";
 import PromptsPage from "./pages/Prompts";
 import EvalsPage from "./pages/Evals";
 import TracesPage from "./pages/Traces";
@@ -15,6 +16,7 @@ import ShadowPage from "./pages/Shadow";
 const NAV = [
   { to: "/", label: "Dashboard", icon: "◔" },
   { to: "/teams", label: "Teams & keys", icon: "◎" },
+  { to: "/playground", label: "Playground", icon: "▷" },
   { to: "/prompts", label: "Prompts", icon: "✎" },
   { to: "/evals", label: "Evals", icon: "✓" },
   { to: "/experiments", label: "A/B tests", icon: "⚖" },
@@ -52,6 +54,7 @@ export default function App() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/teams" element={<TeamsPage />} />
           <Route path="/teams/:id" element={<TeamDetailPage />} />
+          <Route path="/playground" element={<PlaygroundPage />} />
           <Route path="/prompts" element={<PromptsPage />} />
           <Route path="/evals" element={<EvalsPage />} />
           <Route path="/experiments" element={<ExperimentsPage />} />

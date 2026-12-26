@@ -43,11 +43,13 @@ The official OpenAI SDK works unchanged: `OpenAI(base_url="https://3-6-66-101.ss
 
 | What | Login | Notes |
 |---|---|---|
-| **Admin UI** (dashboard, teams, prompts, evals, traces, refund agent) | open the live link and enter the admin token | **shared privately with the submission**, not in this public repo, because it allows changes (budgets, keys, prompts) |
+| **Admin UI** (dashboard, teams, playground, prompts, evals, traces, refund agent) | open the live link and enter the admin token | **shared privately with the submission**, not in this public repo, because it allows changes (budgets, keys, prompts) |
 | **Demo team API key** | `tmt_Eanlw-3KXLACt-a5-yPj0cWQB3X43eUrjYCgOPDzAUM` | team `demo`, ₹20 budget, 30 requests/min, has the `refund-decision` prompt (v1, v2 live) and the `refund-cases` eval dataset |
 | **Any number of test teams** | `POST /api/eval/team` (above) | each gets ₹5 unless `budget_inr` is given; max 30 per IP per hour |
 
 Things to try in the UI:
+- **Playground** page: paste the demo key and send a message. Send it twice for a cache hit, tick "Pretend groq is
+  down" for a fallback, or press "Send 10 at once" to push against the rate limit.
 - **Agent** page: "I want a refund for order 1042, the food was cold". The refund agent works through the
   gateway, and its calls appear under **Traces**, filtered by session.
 - **Prompts** page: promote `refund-decision` v1 ↔ v2. The next request uses it, with no deploy.
@@ -66,7 +68,7 @@ Things to try in the UI:
 | M6 | Prompt registry (immutable versions, promote/rollback without deploy) + eval runner (versions × models on accuracy, latency, ₹; promote the winner) | ✅ live run: v2 100% vs v1 0% on both models, winner v2 + groq/gpt-oss-20b | [11](docs/steps/11-prompt-registry.md), [12](docs/steps/12-evals.md) |
 | M7 | Async traces (gateway → Redis Stream → worker → Postgres) + dashboard (p50/p95, error rate, spend by team) | ✅ | [09](docs/steps/09-traces.md), [14](docs/steps/14-admin-api.md), [15](docs/steps/15-admin-ui.md) |
 | M8 | Reference refund agent through the gateway (official OpenAI SDK, 4 tools, money rules in code), traces visible | ✅ | [13](docs/steps/13-refund-agent.md) |
-| G1 | Admin UI (React) | ✅ | [15](docs/steps/15-admin-ui.md) |
+| G1 | Admin UI (React), with a playground for calling the gateway | ✅ | [15](docs/steps/15-admin-ui.md), [23](docs/steps/23-playground.md) |
 | G2 | Load test: 50 concurrent streams, p95 overhead < 50 ms | ✅ gateway-measured p95 **32–36 ms** on the 2-vCPU server; ⚠ the outside view is noisier there (see below) | [16](docs/steps/16-load-test.md) |
 | G3 | Shadow traffic: a sample of a team's real requests is copied to a candidate model in the background (never billed to the team, never slows the user); report: agreement with production, p50/p95 and ₹ of both, the biggest disagreements, a verdict; admin page + MCP tool | ✅ | [20](docs/steps/20-shadow-traffic.md) |
 | Bonus | MCP server: 10 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
@@ -162,7 +164,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **392 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **397 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy

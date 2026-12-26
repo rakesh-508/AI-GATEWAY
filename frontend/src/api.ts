@@ -1,4 +1,5 @@
-// The only file that talks to the control plane. Every call sends the admin token as a Bearer header.
+// The only file that talks to the backend. api() calls the control plane with the admin token;
+// sendChat() calls the gateway with a TEAM key (the playground).
 // In dev, Vite proxies /api to localhost:8001; in production the control plane serves this app itself,
 // so it's always same-origin (no CORS, token never sent to another site).
 
@@ -50,6 +51,49 @@ function errorMessage(data: any, status: number): string {
   }
   if (typeof data?.detail === "string") return data.detail;
   return `Request failed (${status})`;
+}
+
+// ---------------------------------------------------------------- the gateway (playground)
+export type ChatRequest = { key: string; model: string; message: string; skipCache: boolean; failProviders: string[] };
+export type ChatResult = {
+  status: number; // 0 = no answer at all (network problem)
+  ms: number; reply: string | null; error: string | null; errorCode: string | null; requestId: string | null;
+  model: string | null; policy: string | null; cache: string | null; fallback: boolean; attempts: string | null;
+  pii: string | null; tokens: number | null; costInr: number | null; retryAfter: string | null;
+};
+
+/** One chat request, as an app would send it. A refusal (401, 429…) is a RESULT here, not an exception,
+ *  and a wrong team key must not log the admin out, so this doesn't go through api(). */
+export async function sendChat(r: ChatRequest): Promise<ChatResult> {
+  const started = performance.now();
+  const headers: Record<string, string> = { "Content-Type": "application/json", Authorization: `Bearer ${r.key}` };
+  if (r.skipCache) headers["X-Tomato-Cache"] = "off";
+  if (r.failProviders.length) headers["X-Tomato-Chaos"] = `fail-provider=${r.failProviders.join(",")}`;
+  const nothing: ChatResult = {
+    status: 0, ms: 0, reply: null, error: null, errorCode: null, requestId: null, model: null, policy: null, cache: null,
+    fallback: false, attempts: null, pii: null, tokens: null, costInr: null, retryAfter: null,
+  };
+  try {
+    const response = await fetch("/v1/chat/completions", {
+      method: "POST", headers, body: JSON.stringify({ model: r.model, messages: [{ role: "user", content: r.message }] }),
+    });
+    const text = await response.text();
+    const data = text ? safeJson(text) : null;
+    const h = (name: string) => response.headers.get(name);
+    const cost = h("X-Tomato-Cost-Inr");
+    return {
+      status: response.status, ms: performance.now() - started,
+      reply: data?.choices?.[0]?.message?.content ?? null,
+      error: response.ok ? null : errorMessage(data, response.status), errorCode: data?.error?.code ?? null,
+      requestId: h("X-Request-Id"), model: h("X-Tomato-Model"),
+      policy: h("X-Tomato-Routed") === "true" ? h("X-Tomato-Policy") : null,
+      cache: h("X-Tomato-Cache"), fallback: h("X-Tomato-Fallback") === "true", attempts: h("X-Tomato-Attempts"),
+      pii: h("X-Tomato-Pii-Redacted"), tokens: data?.usage?.total_tokens ?? null,
+      costInr: cost == null ? null : Number(cost), retryAfter: h("Retry-After"),
+    };
+  } catch (e) {
+    return { ...nothing, ms: performance.now() - started, error: (e as Error).message, errorCode: "network_error" };
+  }
 }
 
 // ---------------------------------------------------------------- types (what the API returns)
