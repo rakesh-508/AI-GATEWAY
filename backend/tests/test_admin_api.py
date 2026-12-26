@@ -5,6 +5,7 @@ takes effect on the very next request.
 """
 
 import uuid
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -150,6 +151,21 @@ def test_dashboard_has_everything_the_page_needs(admin, client, team, test_datab
     assert sum(b["requests"] for b in body["timeseries"]) == 4 and body["bucket_seconds"] == 60
     assert any(t["team_id"] == team["id"] and t["requests"] == 4 for t in body["spend_by_team"])
     assert body["by_model"][0]["model"] == "groq/gpt-oss-20b" and body["by_model"][0]["requests"] == 3
+
+
+@pytest.mark.parametrize("minutes", [15, 60, 360, 1440, 10080])  # every time window the page offers
+def test_chart_buckets_start_where_the_page_looks_for_them(admin, client, team, test_database_url, minutes):
+    """The page fills empty buckets by stepping from the Unix epoch, so a bucket that starts anywhere
+    else is never found and its chart is blank (this happened to the 7-day window)."""
+    chat(client, team["key"]["api_key"])
+    stream_traces(1)
+    run_worker(test_database_url)
+
+    body = admin.get("/api/dashboard", params={"minutes": minutes, "team_id": team["id"]}).json()
+
+    assert [b["requests"] for b in body["timeseries"]] == [1]
+    start = datetime.fromisoformat(body["timeseries"][0]["bucket"]).timestamp()
+    assert start % body["bucket_seconds"] == 0
 
 
 def test_traces_list_filter_and_detail(admin, client, team, test_database_url):

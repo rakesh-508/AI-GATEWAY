@@ -54,8 +54,9 @@ _RECENT = text("""
 """)
 
 # date_bin cuts time into equal buckets (e.g. 5 minutes). Empty buckets are simply missing: the UI fills them.
+# Buckets start from the Unix epoch, because the page steps through time from there (dashboard fillBuckets).
 _TIMESERIES = text("""
-    SELECT date_bin(make_interval(secs => :bucket_s), created_at, TIMESTAMPTZ '2000-01-01') AS bucket,
+    SELECT date_bin(make_interval(secs => :bucket_s), created_at, TIMESTAMPTZ '1970-01-01 00:00:00+00') AS bucket,
            count(*)                                                            AS requests,
            percentile_cont(0.5)  WITHIN GROUP (ORDER BY latency_ms)            AS p50_ms,
            percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)            AS p95_ms,
