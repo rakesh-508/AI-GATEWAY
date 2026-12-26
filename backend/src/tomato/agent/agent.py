@@ -26,9 +26,13 @@ from openai import OpenAI
 from tomato.agent.tools import TOOLS, OrderStore
 
 MAX_STEPS = 6
+POLICY_FIRST = {"ok": False, "error": "Refund refused: read the rules first. Call get_refund_policy, check that the "
+                                      "customer's reason for THIS order is valid, then decide again."}
 
 SYSTEM_PROMPT = """You are Tomato's refund assistant, chatting with a customer.
-- Always call get_order first. Use get_refund_policy if you are unsure of a rule.
+- Always call get_order first, then get_refund_policy, before deciding about a refund.
+- The reason must be what the customer said about THIS order. Never guess it, and never reuse a complaint
+  about another order from earlier in the chat. If they gave no reason, ask what was wrong.
 - Decide with the policy: refund valid complaints with issue_refund, politely refuse invalid ones,
   and use escalate_to_human for amounts above the limit or unclear cases.
 - Never say a refund is done unless issue_refund returned ok: true. If it refused, explain why.
@@ -73,6 +77,9 @@ class RefundAgent:
             if not calls:
                 result.reply = (assistant.get("content") or "").strip()
                 break
+            # Tool results aren't kept between turns, so a model deep in a chat may skip the rules (seen live: it
+            # refunded "I changed my mind" as "food arrived cold"). No refund before it has read them THIS turn.
+            policy_read = any(s.tool == "get_refund_policy" for s in result.steps)
             for call in calls:
                 name = call["function"]["name"]
                 try:
@@ -80,7 +87,10 @@ class RefundAgent:
                 except json.JSONDecodeError:
                     args, output = {}, {"ok": False, "error": "Arguments were not valid JSON."}
                 else:
-                    output = await self._store.run_tool(name, args, session_id)
+                    if name == "issue_refund" and not policy_read:
+                        output = POLICY_FIRST
+                    else:
+                        output = await self._store.run_tool(name, args, session_id)
                 result.steps.append(Step(tool=name, arguments=args, result=output))
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(output)})
         else:  # never stopped calling tools: don't loop forever (cost!), hand over to a person

@@ -23,6 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 REFUND_WINDOW_HOURS = 48
 AUTO_REFUND_LIMIT_INR = Decimal(500)
 
+# The model must name the reason from this list, and the CODE decides which ones are paid. The refused ones are
+# listed on purpose: without an honest option for "changed my mind", a model picks (or invents) a payable reason.
+PAYABLE_REASONS = ("arrived_cold", "late_delivery", "missing_items", "wrong_items", "spilled_or_damaged")
+REFUSED_REASONS = ("changed_mind", "did_not_like_it", "ordered_by_mistake", "no_reason_given", "other")
+
 POLICY = f"""Tomato refund policy:
 - Valid reasons: food arrived cold, late delivery (over 30 minutes late), missing items, wrong items, spilled or damaged food.
 - Not valid: changed my mind, did not like the taste, ordered by mistake.
@@ -48,8 +53,11 @@ TOOLS: list[dict[str, Any]] = [
         "parameters": {"type": "object", "properties": {
             "order_id": {"type": "string"},
             "amount_inr": {"type": "number", "description": "Rupees to refund"},
-            "reason": {"type": "string", "description": "Short reason, e.g. 'food arrived cold'"}},
-            "required": ["order_id", "amount_inr", "reason"]}}},
+            "reason_type": {"type": "string", "enum": [*PAYABLE_REASONS, *REFUSED_REASONS],
+                            "description": "What the customer said is wrong with THIS order. Never guess, and never "
+                                           "reuse a complaint about another order. Not said: no_reason_given."},
+            "reason": {"type": "string", "description": "The customer's own words about THIS order"}},
+            "required": ["order_id", "amount_inr", "reason_type", "reason"]}}},
     {"type": "function", "function": {
         "name": "escalate_to_human",
         "description": "Hand the case to a human agent (amount above the limit, unclear case, angry customer).",
@@ -128,7 +136,8 @@ class OrderStore:
             "already_refunded_inr": float(refund["amount_inr"]) if refund else 0,
         }
 
-    async def issue_refund(self, order_id: str, amount_inr: Any, reason: str, session_id: str | None = None) -> dict[str, Any]:
+    async def issue_refund(self, order_id: str, amount_inr: Any, reason_type: str, reason: str = "",
+                           session_id: str | None = None) -> dict[str, Any]:
         order = await self.get_order(order_id)
         if not order["ok"]:
             return order
@@ -140,6 +149,8 @@ class OrderStore:
             "the order is not delivered yet" if order["status"] != "delivered" else
             f"it is more than {REFUND_WINDOW_HOURS} hours since delivery" if order["hours_since_delivery"] > REFUND_WINDOW_HOURS else
             "this order was already refunded" if order["already_refunded_inr"] > 0 else
+            "the customer gave no reason: ask what was wrong with this order" if reason_type == "no_reason_given" else
+            f"'{reason_type}' is not a valid reason for a refund" if reason_type not in PAYABLE_REASONS else
             "the amount must be more than 0" if amount <= 0 else
             f"the amount is more than the order total (Rs {order['amount_inr']:.0f})" if amount > Decimal(str(order["amount_inr"])) else
             f"refunds above Rs {AUTO_REFUND_LIMIT_INR} need a human: use escalate_to_human" if amount > AUTO_REFUND_LIMIT_INR else
@@ -150,7 +161,7 @@ class OrderStore:
             await s.execute(text("INSERT INTO agent_refunds (id, order_id, amount_inr, reason, session_id) "
                                  "VALUES (:id, :order_id, :amount, :reason, :session)"),
                             {"id": uuid.uuid4(), "order_id": order["order_id"], "amount": amount,
-                             "reason": reason[:500], "session": session_id})
+                             "reason": f"{reason_type}: {reason}"[:500], "session": session_id})
             await s.commit()
         return {"ok": True, "refunded_inr": float(amount), "order_id": order["order_id"],
                 "message": f"Refund of Rs {amount:.0f} issued; it reaches the customer in 3-5 days."}
@@ -171,7 +182,8 @@ class OrderStore:
             if name == "get_refund_policy":
                 return {"ok": True, "policy": POLICY}
             if name == "issue_refund":
-                return await self.issue_refund(args["order_id"], args["amount_inr"], args.get("reason", ""), session_id)
+                return await self.issue_refund(args["order_id"], args["amount_inr"], args["reason_type"],
+                                               str(args.get("reason") or ""), session_id)
             if name == "escalate_to_human":
                 return await self.escalate(args["order_id"], args.get("reason", ""), session_id)
         except KeyError as missing:

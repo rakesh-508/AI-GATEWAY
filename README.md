@@ -165,7 +165,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **402 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **413 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy
