@@ -21,6 +21,7 @@ that answered, cache hit or miss, fallback, hidden PII, tokens, ₹, time, and a
 | Blocked topic | a message on a blocked topic | 400 |
 | Routing | model `auto` | the chosen model and the policy |
 | Saved prompt | choose `refund-decision` with a `demo` key, send, roll back on the Prompts page, send again | the same request, a different version and answer |
+| Streaming | tick "Stream the answer", ask for a long answer | the words appear while the AI writes; "first words after" is much smaller than "full answer after" |
 | Fallback | "Pretend groq is down" | a Gemini model answers |
 
 ## Decisions
@@ -36,7 +37,8 @@ that answered, cache hit or miss, fallback, hidden PII, tokens, ₹, time, and a
 - It costs real tokens, charged to the team whose key is used.
 - A saved prompt is listed with its team, but the page can't tell which team a pasted key belongs to. A key of
   another team gets the gateway's 404, with a hint.
-- One message at a time: no streaming, tools or chat history. The refund agent page covers tools.
+- One message at a time: no tools or chat history. The refund agent page covers tools.
+- A streamed result shows no ₹: the gateway sends headers before the answer, when the cost isn't known yet. The trace has it.
 - In production the page needs Caddy, or in development Vite, to send `/v1` to the gateway. Opened directly on
   the control plane (:8001), the page loads but its requests get a 404.
 

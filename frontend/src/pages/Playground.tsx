@@ -5,14 +5,14 @@ import { Badge, Card, Empty, StatusBadge, inr, ms, num, useApi } from "../compon
 
 type Row = ChatResult & { n: number };
 type Form = {
-  key: string; model: string; message: string; skipCache: boolean; down: string[];
+  key: string; model: string; message: string; skipCache: boolean; stream: boolean; down: string[];
   promptId: string; version: string; values: Record<string, string>; // promptId "" = write a message; version "" = live
 };
 
 // Kept only in this tab's memory: it survives a visit to another page (promote a prompt, then come back
 // and compare), but not a refresh. The key is never stored.
 let remembered: { form: Form; results: Row[]; count: number } = {
-  form: { key: "", model: "groq/gpt-oss-20b", message: "Say hello in one line", skipCache: false, down: [], promptId: "", version: "", values: {} },
+  form: { key: "", model: "groq/gpt-oss-20b", message: "Say hello in one line", skipCache: false, stream: false, down: [], promptId: "", version: "", values: {} },
   results: [], count: 0,
 };
 
@@ -25,6 +25,7 @@ const REFUSALS: Record<string, string> = {
   budget_exceeded: "Budget used up: this team can't spend more this month.",
   blocked_topic: "Blocked topic: this team doesn't allow this subject.",
   prompt_not_found: "Prompt not found: use a key of the team that owns this prompt.",
+  stream_interrupted: "The answer stopped in the middle.",
   network_error: "The gateway could not be reached.",
 };
 
@@ -44,7 +45,7 @@ export default function PlaygroundPage() {
   const [showKey, setShowKey] = useState(false);
   const [results, setResults] = useState(remembered.results);
   const [busy, setBusy] = useState(false);
-  const { key, model, message, skipCache, down, version, values } = form;
+  const { key, model, message, skipCache, stream, down, version, values } = form;
 
   function set(change: Partial<Form>) {
     remembered.form = { ...remembered.form, ...change };
@@ -53,6 +54,10 @@ export default function PlaygroundPage() {
   function show(rows: Row[]) {
     remembered.results = rows;
     setResults(rows);
+  }
+  /** Add this result, or replace it if it's already on screen (a streamed answer that grew). */
+  function put(row: Row) {
+    show([row, ...remembered.results.filter((r) => r.n !== row.n)].sort((a, b) => b.n - a.n).slice(0, 50));
   }
 
   const teamName = (id: string) => teams.data?.data.find((t) => t.id === id)?.name ?? id.slice(0, 8);
@@ -67,15 +72,17 @@ export default function PlaygroundPage() {
     if (!ready) return;
     setBusy(true);
     const request = {
-      key: key.trim(), model, message, skipCache, failProviders: down,
+      key: key.trim(), model, message, skipCache, stream, failProviders: down,
       prompt: prompt && {
         id: prompt.name, ...(version ? { version } : {}), variables: Object.fromEntries(variables.map((v) => [v, values[v]])),
       },
     };
-    const batch = await Promise.all(Array.from({ length: times }, () => sendChat(request)));
     const first = remembered.count + 1;
     remembered.count += times;
-    show([...batch.map((r, i) => ({ ...r, n: first + i })).reverse(), ...remembered.results].slice(0, 50));
+    await Promise.all(Array.from({ length: times }, async (_, i) => {
+      const n = first + i;
+      put({ ...await sendChat(request, (soFar) => put({ ...soFar, n })), n });
+    }));
     setBusy(false);
   }
 
@@ -84,7 +91,7 @@ export default function PlaygroundPage() {
   }
 
   const providers = [...new Set(meta.data?.models.map((m) => m.provider) ?? ["groq", "gemini"])];
-  const accepted = results.filter((r) => r.status === 200).length;
+  const accepted = results.filter((r) => r.status === 200 && !r.error).length;
 
   return (
     <>
@@ -135,6 +142,7 @@ export default function PlaygroundPage() {
             )}
             <fieldset>
               <legend>Test options</legend>
+              <label className="check"><input type="checkbox" checked={stream} onChange={(e) => set({ stream: e.target.checked })} /> Stream the answer (show it while the AI writes; the cache is not used)</label>
               <label className="check"><input type="checkbox" checked={skipCache} onChange={(e) => set({ skipCache: e.target.checked })} /> Skip the cache</label>
               {providers.map((p) => (
                 <label key={p} className="check"><input type="checkbox" checked={down.includes(p)} onChange={() => toggleDown(p)} /> Pretend {p} is down (this request only)</label>
@@ -170,16 +178,20 @@ function Result({ r }: { r: Row }) {
           {r.model && <code>{r.model}</code>}
           {r.prompt && <Badge tone="info">{r.prompt}</Badge>}
           {cacheBadge(r.cache)}
+          {r.stream && <Badge tone={r.stream.writing ? "info" : undefined}>{r.stream.writing ? "writing…" : "streamed"}</Badge>}
           {r.fallback && <Badge tone="warn">fallback</Badge>}
           {r.pii && <Badge tone="info">hidden: {r.pii}</Badge>}
         </div>
         {r.requestId && <Link className="small" to={`/traces?id=${r.requestId}`}>Open trace →</Link>}
       </div>
       {r.status === 200
-        ? <div className="msg">{r.reply || <span className="muted">(the model returned no text)</span>}</div>
-        : <div className="error-box">{r.errorCode && REFUSALS[r.errorCode] && <strong>{REFUSALS[r.errorCode]} </strong>}{r.error}</div>}
+        ? <div className="msg">{r.reply || <span className="muted">{r.stream?.writing ? "(thinking…)" : "(the model returned no text)"}</span>}</div>
+        : null}
+      {(r.status !== 200 || r.error) && <div className="error-box">{r.errorCode && REFUSALS[r.errorCode] && <strong>{REFUSALS[r.errorCode]} </strong>}{r.error}</div>}
       <div className="muted small">
-        {ms(r.ms)}
+        {r.stream
+          ? <>{r.stream.firstMs != null && <>first words after <strong>{ms(r.stream.firstMs)}</strong> · </>}{r.stream.writing ? "so far" : "full answer after"} <strong>{ms(r.ms)}</strong> · {num(r.stream.pieces)} pieces</>
+          : ms(r.ms)}
         {r.tokens != null && <> · {num(r.tokens)} tokens</>}
         {r.costInr != null && <> · {inr(r.costInr)}</>}
         {r.policy && <> · chosen by policy: {r.policy}</>}

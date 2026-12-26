@@ -55,17 +55,19 @@ function errorMessage(data: any, status: number): string {
 
 // ---------------------------------------------------------------- the gateway (playground)
 export type PromptRef = { id: string; version?: string; variables: Record<string, string> }; // no version = the live one
-export type ChatRequest = { key: string; model: string; message: string; prompt?: PromptRef; skipCache: boolean; failProviders: string[] };
+export type ChatRequest = { key: string; model: string; message: string; prompt?: PromptRef; skipCache: boolean; failProviders: string[]; stream?: boolean };
 export type ChatResult = {
   status: number; // 0 = no answer at all (network problem)
   ms: number; reply: string | null; error: string | null; errorCode: string | null; requestId: string | null;
   model: string | null; prompt: string | null; policy: string | null; cache: string | null; fallback: boolean; attempts: string | null;
   pii: string | null; tokens: number | null; costInr: number | null; retryAfter: string | null;
+  stream?: { writing: boolean; firstMs: number | null; pieces: number }; // only for a streamed answer
 };
 
 /** One chat request, as an app would send it. A refusal (401, 429…) is a RESULT here, not an exception,
- *  and a wrong team key must not log the admin out, so this doesn't go through api(). */
-export async function sendChat(r: ChatRequest): Promise<ChatResult> {
+ *  and a wrong team key must not log the admin out, so this doesn't go through api().
+ *  With r.stream, onUpdate gets the answer so far, each time a piece arrives. */
+export async function sendChat(r: ChatRequest, onUpdate?: (soFar: ChatResult) => void): Promise<ChatResult> {
   const started = performance.now();
   const headers: Record<string, string> = { "Content-Type": "application/json", Authorization: `Bearer ${r.key}` };
   if (r.skipCache) headers["X-Tomato-Cache"] = "off";
@@ -75,15 +77,18 @@ export async function sendChat(r: ChatRequest): Promise<ChatResult> {
     fallback: false, attempts: null, pii: null, tokens: null, costInr: null, retryAfter: null,
   };
   const content = r.prompt ? { prompt: r.prompt } : { messages: [{ role: "user", content: r.message }] };
+  const stream = r.stream ? { stream: true, stream_options: { include_usage: true } } : {};
   try {
     const response = await fetch("/v1/chat/completions", {
-      method: "POST", headers, body: JSON.stringify({ model: r.model, ...content }),
+      method: "POST", headers, body: JSON.stringify({ model: r.model, ...content, ...stream }),
     });
-    const text = await response.text();
+    // A refusal (401, 429…) comes before the first piece, as normal JSON, also when we asked for a stream.
+    const streamed = response.ok && !!response.body && (response.headers.get("Content-Type") ?? "").includes("text/event-stream");
+    const text = streamed ? "" : await response.text();
     const data = text ? safeJson(text) : null;
     const h = (name: string) => response.headers.get(name);
     const cost = h("X-Tomato-Cost-Inr");
-    return {
+    const result: ChatResult = {
       status: response.status, ms: performance.now() - started,
       reply: data?.choices?.[0]?.message?.content ?? null,
       error: response.ok ? null : errorMessage(data, response.status), errorCode: data?.error?.code ?? null,
@@ -93,9 +98,47 @@ export async function sendChat(r: ChatRequest): Promise<ChatResult> {
       pii: h("X-Tomato-Pii-Redacted"), tokens: data?.usage?.total_tokens ?? null,
       costInr: cost == null ? null : Number(cost), retryAfter: h("Retry-After"),
     };
+    return streamed ? await readStream(response.body!, result, started, onUpdate) : result;
   } catch (e) {
     return { ...nothing, ms: performance.now() - started, error: (e as Error).message, errorCode: "network_error" };
   }
+}
+
+/** Read a streamed answer: lines like `data: {json}`, one per piece, then `data: [DONE]`. */
+async function readStream(body: ReadableStream<Uint8Array>, start: ChatResult, started: number, onUpdate?: (soFar: ChatResult) => void): Promise<ChatResult> {
+  let now: ChatResult = { ...start, reply: "", stream: { writing: true, firstMs: null, pieces: 0 } };
+  let buffer = "";
+  let done = false;
+  const elapsed = () => performance.now() - started;
+  const reader = body.getReader();
+  const decoder = new TextDecoder(); // { stream: true } below: a Hindi letter may be cut in half between two reads
+  try {
+    while (!done) {
+      const read = await reader.read();
+      if (read.done) break;
+      buffer += decoder.decode(read.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!; // the last line may be incomplete: keep it for the next read
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") { done = true; break; }
+        const chunk = safeJson(data);
+        const text: string = chunk.choices?.[0]?.delta?.content ?? "";
+        const s = now.stream!;
+        now = {
+          ...now, ms: elapsed(), reply: now.reply + text, tokens: chunk.usage?.total_tokens ?? now.tokens,
+          stream: { writing: true, pieces: s.pieces + (text ? 1 : 0), firstMs: s.firstMs ?? (text ? elapsed() : null) },
+          ...(chunk.error ? { error: errorMessage(chunk, 0), errorCode: "stream_interrupted" } : {}),
+        };
+      }
+      onUpdate?.(now);
+    }
+    if (!done && !now.error) now = { ...now, error: "The connection closed before the end of the answer.", errorCode: "stream_interrupted" };
+  } catch (e) {
+    now = { ...now, error: (e as Error).message, errorCode: "stream_interrupted" };
+  }
+  return { ...now, ms: elapsed(), stream: { ...now.stream!, writing: false } };
 }
 
 // ---------------------------------------------------------------- types (what the API returns)
