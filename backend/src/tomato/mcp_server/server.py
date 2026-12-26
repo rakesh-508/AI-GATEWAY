@@ -97,4 +97,10 @@ def build_server(get_sessionmaker: Callable[[], async_sessionmaker]) -> MCPServe
         Per arm: requests, p50/p95 latency, error rate, ₹ per request, 👍 rate; plus a verdict with p-values."""
         return await run(q.ab_test_results, team_name)
 
+    @mcp.tool(annotations=READ_ONLY)
+    async def shadow_results(team_name: str) -> dict[str, Any]:
+        """A team's shadow test (running, else latest): a candidate model answered copies of real requests.
+        How often it agreed with production, p50/p95 of both, ₹ of both, failures, the worst disagreements, a verdict."""
+        return await run(q.shadow_results, team_name)
+
     return mcp

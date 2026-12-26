@@ -66,8 +66,8 @@ Things to try in the UI:
 | M8 | Reference refund agent through the gateway (official OpenAI SDK, 4 tools, money rules in code), traces visible | ✅ | [13](docs/steps/13-refund-agent.md) |
 | G1 | Admin UI (React) | ✅ | [15](docs/steps/15-admin-ui.md) |
 | G2 | Load test: 50 concurrent streams, p95 overhead < 50 ms | ✅ gateway-measured p95 **32–36 ms** on the 2-vCPU server; ⚠ the outside view is noisier there (see below) | [16](docs/steps/16-load-test.md) |
-| G3 | Shadow traffic | ❌ not built | |
-| Bonus | MCP server: 9 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
+| G3 | Shadow traffic: a sample of a team's real requests is copied to a candidate model in the background (never billed to the team, never slows the user); report: agreement with production, p50/p95 and ₹ of both, the biggest disagreements, a verdict; admin page + MCP tool | ✅ | [20](docs/steps/20-shadow-traffic.md) |
+| Bonus | MCP server: 10 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
 | Bonus | A/B routing with online metrics: sticky split of `auto` traffic between two models, 👍/👎 feedback, per-arm p50/p95, errors, ₹, verdict with significance test; admin page + MCP tool | ✅ | [19](docs/steps/19-ab-routing.md) |
 | Bonus | Hindi PII | ◐ partial: Devanagari digits (९८७६…) in phones and Aadhaar; no Hindi names or words | [08](docs/steps/08-guardrails.md) |
 
@@ -104,7 +104,7 @@ Before the fixes, the server run gave p95 60–64 ms. Details: [docs/steps/16-lo
 | `POST /api/eval/team` | none (test hook, `ENABLE_EVAL_HOOKS=true`) | body `{rpm?, budget_inr?, blocked_topics?}` → `{api_key}` |
 | `GET /api/eval/providers` | none (test hook) | configured providers |
 | `GET /healthz` | none | liveness |
-| `/api/*` (teams, keys, prompts, evals, A/B tests, dashboard, traces, agent) | `Bearer <ADMIN_TOKEN>` | control plane, used by the admin UI |
+| `/api/*` (teams, keys, prompts, evals, A/B tests, shadow tests, dashboard, traces, agent) | `Bearer <ADMIN_TOKEN>` | control plane, used by the admin UI |
 | `POST /mcp` | `Bearer <ADMIN_TOKEN>` | MCP server (streamable HTTP): read-only platform questions |
 
 **Request headers**
@@ -116,6 +116,7 @@ Before the fixes, the server run gave p95 60–64 ms. Details: [docs/steps/16-lo
 - `Cache`, `Cache-Similarity`: whether the cache answered, and how close the match was.
 - `Cost-Inr`, `Provider-Latency-Ms`, `First-Chunk-Ms`: cost and timing.
 - `AB`: `<experiment>:<control|variant>` when the request took part in an A/B test.
+- `Shadow`: `<shadow test>:<candidate model>` when a copy of this request went to a shadow candidate (you still got production's answer).
 - `Pii-Redacted`, `Schema`, `Prompt`: what the guardrails and the prompt registry did.
 
 Also `X-Request-Id`, and `Server-Timing` (per-stage ms).
@@ -159,7 +160,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **351 passed, 1 xfailed**.
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **361 passed, 1 xfailed**.
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy
@@ -215,7 +216,7 @@ Each step's notes, decisions and test results are in [docs/steps/](docs/steps/).
 - Stack, scope and order of work.
 - Every commit.
 - Hosting (AWS, one server).
-- What to cut: G3, MCP, A/B.
+- What to build first: all mandatory items, then G1/G2. G3, MCP and A/B came last (days 4–5), once the mandatory items were live.
 - That secrets are never printed or committed. Keys move by script only, and `.env` and `.claude/` are
   git-ignored and checked before every commit.
 

@@ -275,3 +275,49 @@ class TraceFeedback(Base):
     score: Mapped[int] = mapped_column(Integer)  # 1 or -1
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ShadowTest(Base):
+    """G3: copy a sample of a team's real (non-stream) requests to a candidate model, in the background.
+
+    The user only ever gets the production answer. The copy is never charged to the team's budget and never
+    touches routing, breakers or the cache: it is measurement only. At most one RUNNING per team.
+    """
+
+    __tablename__ = "shadow_tests"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    team_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    candidate_model: Mapped[str] = mapped_column(String(100))
+    sample_percent: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ShadowResult(Base):
+    """G3: one copied request: production's answer vs the candidate's, side by side."""
+
+    __tablename__ = "shadow_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    shadow_test_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shadow_tests.id", ondelete="CASCADE"))
+    team_id: Mapped[uuid.UUID] = mapped_column()
+    request_id: Mapped[uuid.UUID] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    primary_model: Mapped[str] = mapped_column(String(100))
+    candidate_model: Mapped[str] = mapped_column(String(100))
+    primary_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    candidate_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    primary_cost_inr: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    candidate_cost_inr: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    primary_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    candidate_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20))  # ok | error
+    error_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    exact_match: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    similarity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    text_similarity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    primary_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    candidate_preview: Mapped[str | None] = mapped_column(Text, nullable=True)

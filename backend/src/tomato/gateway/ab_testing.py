@@ -12,7 +12,7 @@ last. Without one, each request is assigned at random. The hash includes the exp
 experiment reshuffles users instead of reusing the old split.
 
 The arm's model goes FIRST in the candidate list; fallback still works (if it fails, the policy's next
-model answers, and the trace shows it). Results come from the traces, see ab_testing_report.py.
+model answers, and the trace shows it). Results come from the traces, see traces/ab_report.py.
 
 Where the experiment comes from: it rides along in AuthContext, cached with the key. Creating or stopping
 an experiment bumps the auth version, so the next request sees the change. No extra lookup per request.

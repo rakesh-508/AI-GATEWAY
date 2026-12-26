@@ -88,6 +88,8 @@ async def chat_completions(
     response.headers.update(_pii_header(ctx))
     response.headers.update(_prompt_header(ctx))
     response.headers.update(_ab_header(ctx))
+    if ctx.shadowed and ctx.auth.shadow:  # G3: a copy went to the shadow candidate (the app still gets THIS answer)
+        response.headers["X-Tomato-Shadow"] = f"{ctx.auth.shadow.name}:{ctx.auth.shadow.candidate_model}"
     response.headers["X-Tomato-Provider-Latency-Ms"] = f"{outcome.result.latency_ms:.0f}"
     response.headers["X-Tomato-Cost-Inr"] = f"{outcome.cost_inr:.6f}"  # what this request cost the team
     if outcome.schema:

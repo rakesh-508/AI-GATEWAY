@@ -16,7 +16,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tomato.shared.errors import NotFoundError
-from tomato.shared.models import ABTest, ApiKey, EvalRun, Prompt, PromptPromotion, PromptVersion, Team
+from tomato.shared.models import ABTest, ApiKey, ShadowTest, EvalRun, Prompt, PromptPromotion, PromptVersion, Team
 
 IST = timezone(timedelta(hours=5, minutes=30))
 Period = Literal["today", "yesterday", "last_24_hours", "last_7_days", "this_month"]
@@ -46,19 +46,24 @@ def _window(period: Period) -> dict[str, Any]:
 
 
 def _clean(row: Any) -> dict[str, Any]:
-    """Decimals → floats, UUIDs → strings, datetimes → ISO text: what JSON (and an LLM) can read."""
-    out = {}
-    for k, v in dict(row).items():
-        if isinstance(v, Decimal):
-            v = round(float(v), 6)
-        elif isinstance(v, float):
-            v = round(v, 3)
-        elif isinstance(v, uuid.UUID):
-            v = str(v)
-        elif isinstance(v, datetime):
-            v = v.astimezone(IST).isoformat(timespec="seconds")
-        out[k] = v
-    return out
+    """Decimals → floats, UUIDs → strings, datetimes → ISO text: what JSON (and an LLM) can read. Nested too."""
+    return {k: _value(v) for k, v in dict(row).items()}
+
+
+def _value(v: Any) -> Any:
+    if isinstance(v, Decimal):
+        return round(float(v), 6)
+    if isinstance(v, float):
+        return round(v, 3)
+    if isinstance(v, uuid.UUID):
+        return str(v)
+    if isinstance(v, datetime):
+        return v.astimezone(IST).isoformat(timespec="seconds")
+    if isinstance(v, dict):
+        return _clean(v)
+    if isinstance(v, list):
+        return [_value(x) for x in v]
+    return v
 
 
 def _public(window: dict[str, Any]) -> dict[str, Any]:
@@ -247,3 +252,18 @@ async def ab_test_results(session: AsyncSession, team_name: str) -> dict[str, An
         return {"team": team_name, "ab_test": None, "note": "This team has never run an A/B test."}
     report = await experiment_report(session, test_id)
     return {"team": team_name, "ab_test": _clean(report)}
+
+
+# ------------------------------------------------------------------------------------------ shadow tests
+
+async def shadow_results(session: AsyncSession, team_name: str) -> dict[str, Any]:
+    """The team's running shadow test, or its latest: production vs candidate on the same real requests."""
+    from tomato.traces.shadow_report import shadow_report  # local: keeps this module light to import
+
+    team_id = uuid.UUID(await _team_id(session, team_name))
+    test_id = (await session.execute(select(ShadowTest.id).where(ShadowTest.team_id == team_id)
+                                     .order_by((ShadowTest.status == "running").desc(), ShadowTest.created_at.desc())
+                                     .limit(1))).scalar_one_or_none()
+    if test_id is None:
+        return {"team": team_name, "shadow_test": None, "note": "This team has never run a shadow test."}
+    return {"team": team_name, "shadow_test": _clean(await shadow_report(session, test_id))}

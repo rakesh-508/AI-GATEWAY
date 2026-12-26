@@ -30,6 +30,7 @@ from tomato.gateway.resilience.fallback import Attempt, FallbackRunner
 from tomato.gateway.routing.router import RoutePlan, Router
 from tomato.gateway.schemas import ChatCompletionRequest
 from tomato.gateway.prompts import PromptResolver, apply_prompt, parse_prompt_ref
+from tomato.gateway.shadow import ShadowRunner
 from tomato.shared.errors import InvalidRequestError, SchemaValidationError
 
 PREVIEW_CHARS = 500
@@ -87,6 +88,7 @@ class ChatService:
         meter: UsageMeter | None = None,
         cache: SemanticCache | None = None,
         prompts: PromptResolver | None = None,
+        shadow: ShadowRunner | None = None,
     ):
         self._router = router
         self._fallback = fallback
@@ -94,6 +96,7 @@ class ChatService:
         self._meter = meter
         self._cache = cache
         self._prompts = prompts
+        self._shadow = shadow
 
     async def _run_checks(self, request: ChatCompletionRequest, ctx: RequestContext) -> None:
         # 0. A registry prompt becomes real messages FIRST, so every check (blocked topics, PII),
@@ -150,6 +153,8 @@ class ChatService:
         self._note_answer(ctx, model, result.provider, attempts, schema, answer_text(result.body))
         if key and lookup and _good_answer(result.body):
             self._cache.store_later(ctx.auth.team_id, key, lookup, model.name, result.body, ctx.auth.cache_ttl_s)
+        if self._shadow is not None:  # G3: maybe copy this request to the team's candidate model, in the background
+            ctx.shadowed = self._shadow.maybe_shadow(ctx, payload, model)
         return ChatOutcome(model=model, plan=plan, result=result, attempts=attempts, cost_inr=cost, schema=schema)
 
     async def _cache_lookup(self, request: ChatCompletionRequest, ctx: RequestContext) -> tuple[CacheKey | None, Lookup | None]:

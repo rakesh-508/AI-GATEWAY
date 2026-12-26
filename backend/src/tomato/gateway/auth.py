@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from tomato.gateway.ab_testing import Experiment, running_experiment
+from tomato.gateway.shadow_config import ShadowConfig, running_shadow
 from tomato.shared.errors import AuthenticationError
 from tomato.shared.repositories import ApiKeyRepository
 from tomato.shared.security import hash_api_key
@@ -30,6 +31,7 @@ class AuthContext:
     cache_threshold: float = 0.95
     cache_ttl_s: int = 3600
     ab_test: Experiment | None = None  # Step 19: the team's running A/B experiment, if any
+    shadow: ShadowConfig | None = None  # Step 20: the team's running shadow test, if any
 
 
 class Authenticator:
@@ -90,6 +92,7 @@ class CachedAuthenticator:
             from tomato.shared.repositories import SqlApiKeyRepository  # local import: no cycle at module load
             async with self._sessionmaker() as session:
                 auth = await Authenticator(SqlApiKeyRepository(session)).authenticate_hash(key_hash)
-                auth = replace(auth, ab_test=await running_experiment(session, auth.team_id))
+                auth = replace(auth, ab_test=await running_experiment(session, auth.team_id),
+                               shadow=await running_shadow(session, auth.team_id))
             self._cache.put(key_hash, auth, version)
         return auth

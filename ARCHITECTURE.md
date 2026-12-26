@@ -87,6 +87,7 @@ The pieces are already separate processes, so splitting further later is a deplo
  ─────────────────────────────────────────────────────────────────────────────────
    background:    queue → Redis Stream (batched XADD) → trace worker → Postgres (batched, idempotent)
                   cache store after a miss (embedding + row) runs in the background too
+                  shadow copy (G3): sampled requests → candidate model, one try, capped in flight → shadow_results
 ```
 
 Every stage is timed. `Server-Timing` on each response and `overhead_ms` on each trace show where the
@@ -113,6 +114,7 @@ teams ──< api_keys                     teams ──< prompts ──< prompt_
   │                                                  └──< prompt_promotions (history)
   ├──< traces (one row per LLM request) ──< trace_feedback (👍/👎)
   ├──< ab_tests (one running per team)
+  ├──< shadow_tests (one running per team) ──< shadow_results
   ├──< eval_datasets ──< eval_cases
   │          └──< eval_runs ──< eval_results
   └──< cache_entries (pgvector 768-d, per team)        agent_orders (refund agent's demo shop)
@@ -126,6 +128,7 @@ teams ──< api_keys                     teams ──< prompts ──< prompt_
 | `prompts` / `prompt_versions` / `prompt_promotions` | `live_version` pointer; versions never change; every promote/rollback is logged with a reason |
 | `eval_*` | dataset → cases (variables + expected) → runs (a job queue: `queued → running → done / failed`; a run stuck in `running` for 30 min is picked up again) → results (answer, score, cost, latency) |
 | `ab_tests` | `team_id`, `control_model`, `variant_model`, `variant_percent` (1–99), `status` running/stopped; a partial unique index allows one running test per team |
+| `shadow_tests` / `shadow_results` | candidate model + `sample_percent`; per copied request: both models, both latencies and ₹, `exact_match`, `similarity` (meaning), `text_similarity` (wording), redacted previews |
 | `trace_feedback` | `request_id` (PK, one score per request, re-rating replaces it), `team_id`, `score` ±1, `comment` |
 | `cache_entries` | `team_id`, `context_hash`, `embedding vector(768)`, `response`, `expires_at` (DB clock) |
 

@@ -30,6 +30,7 @@ from tomato.gateway.limits.rate_limiter import RateLimiter
 from tomato.gateway.providers.registry import ProviderRegistry, build_registry
 from tomato.gateway.resilience.circuit_breaker import BreakerRegistry
 from tomato.gateway.resilience.fallback import FallbackRunner
+from tomato.gateway.shadow import ShadowRunner
 from tomato.gateway.resilience.retry import RetryingProvider, RetryPolicy
 from tomato.gateway.routing.latency import LatencyTracker
 from tomato.gateway.routing.policies import build_policies
@@ -82,6 +83,9 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
             app.state.embedder = embedder
         app.state.cache = (SemanticCache(app.state.redis, app.state.sessionmaker, app.state.embedder)
                            if settings.semantic_cache else None)
+        # Shadow traffic (G3): copies of sampled requests to a candidate model, after the real answer.
+        app.state.shadow = ShadowRunner(app.state.registry, app.state.catalog, app.state.breakers, app.state.sessionmaker,
+                                        app.state.embedder, max_in_flight=settings.shadow_max_in_flight)
         # Prompt registry (Step 11): the gateway only READS prompts; the control plane writes them.
         app.state.prompts = PromptResolver(app.state.redis, app.state.sessionmaker)
         # Traces leave through an in-memory queue + background task: never on the request's time (Step 9).
@@ -96,6 +100,7 @@ def create_app(settings: Settings | None = None, *, registry: ProviderRegistry |
                 await watcher
         if app.state.cache:
             await app.state.cache.drain()
+        await app.state.shadow.drain()
         if hasattr(app.state.embedder, "aclose"):
             await app.state.embedder.aclose()
         await app.state.redis.aclose()

@@ -63,7 +63,8 @@ def get_chat_service(request: Request) -> ChatService:
     """The router and fallback runner were created once at startup (app.py). Every request reuses them."""
     state = request.app.state
     return ChatService(router=state.router, fallback=state.fallback, checks=state.checks, meter=state.meter,
-                       cache=getattr(state, "cache", None), prompts=getattr(state, "prompts", None))
+                       cache=getattr(state, "cache", None), prompts=getattr(state, "prompts", None),
+                       shadow=getattr(state, "shadow", None))
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]

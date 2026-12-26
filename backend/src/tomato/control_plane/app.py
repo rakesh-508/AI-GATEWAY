@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from tomato.control_plane.mcp_mount import McpMount, build_mcp_app
-from tomato.control_plane import ab_tests_api, agent_api, dashboard_api, evals_api, prompts_api, teams_api
+from tomato.control_plane import ab_tests_api, agent_api, dashboard_api, evals_api, prompts_api, shadow_tests_api, teams_api
 from tomato.shared.config import Settings, get_settings
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.errors import GatewayError, NotFoundError
@@ -59,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(evals_api.router)
     app.include_router(agent_api.router)
     app.include_router(ab_tests_api.router)
+    app.include_router(shadow_tests_api.router)
     mount_admin_ui(app, Path(settings.admin_ui_dir) if settings.admin_ui_dir else DEFAULT_UI_DIR)
     return app
 

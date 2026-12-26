@@ -73,7 +73,7 @@ def test_initialize_and_list_read_only_tools(admin):
 
     tools = {t["name"]: t for t in rpc(admin, "tools/list").json()["result"]["tools"]}
     assert {"spend_by_team", "latency_and_errors", "recent_errors", "list_teams", "team_overview",
-            "prompts_overview", "latest_eval", "cache_hit_rates", "ab_test_results"} <= set(tools)
+            "prompts_overview", "latest_eval", "cache_hit_rates", "ab_test_results", "shadow_results"} <= set(tools)
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())  # an assistant can look, never change
 
 
@@ -160,4 +160,27 @@ def test_ab_test_results(admin, client):
                      "variant_model": "gemini/flash-lite", "variant_percent": 30})
     test = call(team_name=name)["ab_test"]
     assert test["name"] == "cheaper" and test["status"] == "running" and test["variant_percent"] == 30
+    assert test["verdict"]["decision"] == "collecting_data"
+
+
+def test_shadow_results(admin, client):
+    name = f"mcp-shadow-{uuid.uuid4().hex[:6]}"
+    team_id = new_team(client, name)
+
+    def call(**arguments):
+        result = rpc(admin, "tools/call", {"name": "shadow_results", "arguments": arguments}).json()["result"]
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    assert call(team_name=name)["shadow_test"] is None
+    test_id = admin.post("/api/shadow-tests", headers={"Authorization": "Bearer test-admin"},
+                         json={"team_id": str(team_id), "name": "try-it", "candidate_model": "gemini/flash-lite",
+                               "sample_percent": 25}).json()["id"]
+    query_db("""INSERT INTO shadow_results (id, shadow_test_id, team_id, request_id, primary_model, candidate_model,
+                    status, exact_match, similarity, text_similarity, primary_preview, candidate_preview)
+                VALUES ($1, $2, $3, $4, 'groq/gpt-oss-20b', 'gemini/flash-lite', 'ok', false, 0.3, 0.1, 'yes', 'no')""",
+             uuid.uuid4(), uuid.UUID(test_id), team_id, uuid.uuid4())
+    test = call(team_name=name)["shadow_test"]
+    assert test["name"] == "try-it" and test["sample_percent"] == 25 and test["summary"]["answered"] == 1
+    assert test["disagreements"][0]["candidate_preview"] == "no"  # nested rows are JSON-clean (dates, ids)
     assert test["verdict"]["decision"] == "collecting_data"

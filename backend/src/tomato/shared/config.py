@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     # so a change made by the test is seen with certainty on the very next request (pub/sub takes ~1 ms).
     auth_version_watch: bool = True
     semantic_cache: bool = True            # master switch for the whole gateway
+    shadow_max_in_flight: int = 4          # G3: shadow copies running at once per process; more → skipped
 
     # Control plane (Step 11): admins send "Authorization: Bearer <ADMIN_TOKEN>". Empty = admin API locked.
     admin_token: str = ""

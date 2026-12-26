@@ -48,6 +48,11 @@ class RetryingProvider(LLMProvider):
         self._sleep = sleep
         self.name = inner.name
 
+    @property
+    def inner(self) -> LLMProvider:
+        """The adapter without retries (shadow traffic makes ONE try: it must stay light)."""
+        return self._inner
+
     async def chat(self, payload: dict, model: str) -> ChatResult:
         attempt = 1
         while True:
