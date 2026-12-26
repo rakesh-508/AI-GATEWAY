@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local Claude Code skills (personal tooling, not part of the project)
 .claude/
+
+# Local VS Code extension files (not part of the project)
+.github/modernize/

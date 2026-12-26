@@ -1,0 +1,89 @@
+# CI: every push to main and every pull request runs the whole test suite against real
+# Postgres (with pgvector) and Redis, builds the admin UI, and checks no secrets were committed.
+# No provider keys are needed: the tests use fake providers.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:  # a newer push cancels the older run of the same branch
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16    # same image as docker-compose.yml
+        env:
+          POSTGRES_USER: tomato           # throwaway CI database, same as the local dev defaults
+          POSTGRES_PASSWORD: tomato
+          POSTGRES_DB: tomato
+        ports: ["5433:5432"]              # the tests' default address, 127.0.0.1:5433
+        options: >-
+          --health-cmd "pg_isready -U tomato"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install dependencies (exactly as locked)
+        run: uv sync --locked
+      - name: Run tests (migrations run first, on a fresh tomato_test database)
+        run: uv run pytest -q
+
+  frontend:
+    name: Admin UI lint + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - name: Type-check and build
+        run: npm run build
+
+  secrets:
+    name: No secrets committed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: No .env files are tracked (only .env.example templates)
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$'; then echo "::error::.env file committed"; exit 1; fi
+      - name: No provider API keys in tracked files
+        # Groq (gsk_) and Google (AIza) keys. The demo tmt_ key in the README is public on purpose.
+        run: |
+          if git grep -nE 'gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}'; then
+            echo "::error::a provider API key is in the repo"; exit 1
+          fi

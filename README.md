@@ -1,5 +1,7 @@
 # Tomato AI Platform: the LLM gateway 40 teams ship on
 
+[![CI](https://github.com/rakesh-508/AI-GATEWAY/actions/workflows/ci.yml/badge.svg)](https://github.com/rakesh-508/AI-GATEWAY/actions/workflows/ci.yml)
+
 One OpenAI-compatible endpoint in front of Groq and Gemini. Teams get API keys, budgets in ₹, rate limits,
 guardrails, a semantic cache, a prompt registry with evals, and full traces. Admins manage it from a web UI.
 
@@ -160,7 +162,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **392 passed, 1 xfailed**.
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **392 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy
