@@ -154,6 +154,40 @@ async def test_timeout_is_retryable():
     assert caught.value.retryable is True
 
 
+def _tool_call(call_id, signature=None):
+    call = {"id": call_id, "type": "function", "function": {"name": "get_order", "arguments": "{}"}}
+    return call | ({"extra_content": {"google": {"thought_signature": signature}}} if signature else {})
+
+
+async def _sent_to_gemini(messages):
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": []})
+    await provider_with(GeminiProvider, handler).chat({"messages": messages}, "m")
+    return seen["messages"]
+
+
+async def test_gemini_accepts_a_tool_chat_started_by_another_model():
+    """Seen live: Groq hit its limit in the middle of a refund chat, and Gemini answered 400 (no thought signature)."""
+    messages = [{"role": "user", "content": "refund"},
+                {"role": "assistant", "content": None, "tool_calls": [_tool_call("a"), _tool_call("b")]},
+                {"role": "tool", "tool_call_id": "a", "content": "{}"}]
+    before = json.dumps(messages)
+
+    sent = await _sent_to_gemini(messages)
+
+    assert sent[1]["tool_calls"] == [_tool_call("a", "skip_thought_signature_validator"), _tool_call("b")]
+    assert (sent[0], sent[2]) == (messages[0], messages[2])
+    assert json.dumps(messages) == before  # the same payload may go to another provider next
+
+
+async def test_a_real_gemini_signature_is_never_changed():
+    messages = [{"role": "assistant", "content": None, "tool_calls": [_tool_call("a", "real"), _tool_call("b")]}]
+    assert await _sent_to_gemini(messages) == messages
+
+
 def test_usage_counts_gemini_hidden_thinking_tokens_as_output():
     from tomato.gateway.providers.base import Usage
 

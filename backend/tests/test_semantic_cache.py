@@ -247,3 +247,15 @@ def test_hits_are_marked_in_traces(cache_client):
 
     trace = traces[hit.headers["X-Request-Id"]]
     assert trace["cache_hit"] is True and trace["provider"] == "cache" and float(trace["cost_inr"]) == 0
+
+
+def test_a_cached_json_answer_still_says_valid(cache_client, fake_providers):
+    key = new_key(cache_client)
+    fake_providers["groq"].replies = ['{"ok": true}']
+    wants_json = {"response_format": {"type": "json_object"}}
+    ask(cache_client, key, REFUND, **wants_json)
+
+    hit = ask(cache_client, key, REFUND, **wants_json)
+
+    assert hit.headers["X-Tomato-Cache"] == "hit" and hit.headers["X-Tomato-Schema"] == "valid"
+    assert len(fake_providers["groq"].calls) == 1

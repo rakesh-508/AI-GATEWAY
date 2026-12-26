@@ -125,7 +125,7 @@ class ChatService:
         plan = self._plan(request, ctx)
         key, lookup = await self._cache_lookup(request, ctx)
         if lookup and lookup.hit:
-            return self._from_cache(lookup.hit, plan, ctx)  # no LLM call, ₹0
+            return self._from_cache(lookup.hit, plan, request, ctx)  # no LLM call, ₹0
         payload = request.provider_payload()
         model, result, attempts = await self._fallback.chat(plan.candidates, payload, ctx.failing)
         cost = model.cost_inr(result.usage)  # the price of the model that REALLY answered
@@ -172,15 +172,18 @@ class ChatService:
         await self._cache.count(ctx.auth.team_id, "hits" if lookup.hit else "misses")
         return key, lookup
 
-    def _from_cache(self, hit: CacheHit, plan: RoutePlan, ctx: RequestContext) -> ChatOutcome:
+    def _from_cache(self, hit: CacheHit, plan: RoutePlan, request: ChatCompletionRequest, ctx: RequestContext) -> ChatOutcome:
         model = self._router.catalog.get(hit.model) or plan.candidates[0]
         body = {**hit.response, "id": f"chatcmpl-cache-{uuid.uuid4().hex[:12]}", "created": int(time.time()),
                 # no provider tokens were used: accounting stays equal to what providers really billed
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
         result = ChatResult(provider="cache", model=hit.model, body=body, usage=Usage(), latency_ms=0.0)
         ctx.cache_hit, ctx.cache_similarity, ctx.provider_ms = True, hit.similarity, 0.0
-        self._note_answer(ctx, model, "cache", [], None, answer_text(body))
-        return ChatOutcome(model=model, plan=plan, result=result, attempts=[], cost_inr=Decimal(0))
+        # Only checked answers are stored, with response_format in the key. Checking again costs nothing and keeps the label true.
+        spec = OutputSpec.from_request(getattr(request, "response_format", None))
+        schema = "valid" if spec is not None and spec.problem(answer_text(body)) is None else None
+        self._note_answer(ctx, model, "cache", [], schema, answer_text(body))
+        return ChatOutcome(model=model, plan=plan, result=result, attempts=[], cost_inr=Decimal(0), schema=schema)
 
     async def open_stream(self, request: ChatCompletionRequest, ctx: RequestContext) -> StreamHandle:
         """Returns once a model has sent its FIRST chunk.

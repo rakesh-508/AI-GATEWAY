@@ -32,6 +32,8 @@ Trip 2  app → conversation + tool result   AI → "Order 123 was delivered, �
 ```
 - No gateway code was needed. `ChatCompletionRequest` has `extra="allow"`, so `tools`, `tool_choice`, `tool_calls` and `role: "tool"` messages pass through as-is. This works for streaming too.
 - **Gemini quirk:** tool calls carry `extra_content.google.thought_signature`. Apps must send the assistant message back unchanged.
+  If the tool call came from another model (a chat that started on Groq, then fell back), Gemini would answer 400,
+  so the Gemini adapter adds Google's placeholder signature. Found on 26 Dec, when Groq hit its limit mid-chat.
 
 ## Tests added (35 total)
 - `test_streaming.py`: SSE shape, `[DONE]`, our model name, usage hidden or shown, running totals, errors before and during a stream.
