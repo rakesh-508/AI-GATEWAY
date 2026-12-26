@@ -11,7 +11,7 @@ Plan (from the router): 1. groq/20b  2. groq/120b  3. gemini/flash-lite  4. gemi
 for each model, in order:
     provider failing via X-Tomato-Chaos?     → skip  (attempt "chaos")
     provider's circuit breaker OPEN?          → skip  (attempt "breaker_open")
-    call it, inside RetryingProvider (1 retry on 5xx/timeout/network, with backoff and jitter)
+    call it, inside RetryingProvider (1 retry on 5xx/network, with backoff and jitter)
         ok    → done
         error → report to breaker, next model
 nothing worked → 502 (or 400 if every provider rejected the request itself)
@@ -22,7 +22,7 @@ Response headers: `X-Tomato-Fallback: true|false` and
 ## The three layers
 | Layer | File | Pattern | Rule |
 |---|---|---|---|
-| Retry | `resilience/retry.py` | **Decorator** (`RetryingProvider` wraps an adapter) | Retry 5xx, timeout and network, with backoff 0.2 s × 2ⁿ plus jitter. Never retry 429 (go elsewhere) or 4xx (our fault). Streams retry only before the first chunk. |
+| Retry | `resilience/retry.py` | **Decorator** (`RetryingProvider` wraps an adapter) | Retry 5xx and network errors, with backoff 0.2 s × 2ⁿ plus jitter. Never retry a timeout (the user already waited 30 s), 429 (go elsewhere) or 4xx (our fault). Streams retry only before the first chunk. |
 | Circuit breaker | `resilience/circuit_breaker.py` | **State** | CLOSED → 3 failures in a row → OPEN (skip instantly) → 30 s → HALF_OPEN (one test call) → success: CLOSED, failure: OPEN |
 | Fallback | `resilience/fallback.py` | — | Walk the ranked list; skip chaos and open breakers; the first success wins |
 | Chaos header | `resilience/chaos.py` | — | `X-Tomato-Chaos: fail-provider=<name>[,<name>]` fails that provider for this request only |
@@ -58,7 +58,7 @@ event, then `[DONE]`.
 ## Trade-offs to be honest about
 - **Breakers are per provider, per process, in memory.** Fast, and they reset safely on restart. With several gateway instances, each learns separately. A shared Redis breaker would make them agree, at the cost of a network hop.
 - **Per provider, not per model.** A provider outage hits all its models, so per provider detects it fastest. The downside: if only one Gemini model is overloaded (as `gemini-3.8-flash` often is), its failures can open the breaker for `gemini-3.5-flash-lite` too.
-- **No overall deadline yet.** In the worst case: 4 models × 2 attempts × 30 s timeout. The breaker makes repeat outages instant. A total request deadline would be a good next improvement.
+- **No overall deadline yet.** In the worst case: 4 models × 30 s timeout. (Timeouts used to be retried too. A live test on 26 Dec showed a user waiting 60 s for two Gemini timeouts, so now they go straight to the next model.) The breaker makes repeat outages instant. A total request deadline would be a good next improvement.
 - **During a fallback the team pays the fallback model's price.** Budgets (Step 7) still apply.
 
 ## Questions you may be asked

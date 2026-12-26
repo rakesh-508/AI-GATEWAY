@@ -80,7 +80,7 @@ The pieces are already separate processes, so splitting further later is a deplo
  ⑥ Cache          exact (Redis GET) → meaning (embed + pgvector, same team + same context)    → hit: done
  ⑦ Route          policy ranks the models: cheapest / fastest (live p50) / best_quality; the A/B arm's model goes first
  ⑧ Call           FallbackRunner: for each ranked model whose breaker allows it,
-                  try (retry 5xx/timeout/network with backoff + jitter), else the next model
+                  try (retry 5xx/network with backoff + jitter), else the next model
  ⑨ Answer         JSON-schema check + one repair try (non-stream) │ stream: pass chunks through
  ⑩ Charge         Redis HINCRBY the cost of the model that REALLY answered (stream: at the end)
  ⑪ Trace          put the trace on an in-memory queue  ← THE HOT PATH ENDS HERE
@@ -175,7 +175,7 @@ There is one breaker per provider, in each gateway process.
 - **OPEN → HALF_OPEN.** After a 30 s cooldown, **one** test call is let through.
 - **HALF_OPEN →** success closes the breaker (counter reset); failure reopens it and restarts the cooldown.
 
-Retries sit *inside* one attempt: 1 retry, exponential backoff with jitter, only for retryable errors.
+Retries sit *inside* one attempt: 1 retry, exponential backoff with jitter, only for 5xx and network errors (a timeout goes straight to the next model).
 Fallback works *across* models, in the policy's order.
 
 A stream can still fall back until its first chunk arrives. After that the 200 has been sent, so a failure

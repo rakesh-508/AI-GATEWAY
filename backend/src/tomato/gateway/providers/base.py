@@ -53,6 +53,7 @@ class ChatResult:
     body: dict         # the full response, in OpenAI format
     usage: Usage
     latency_ms: float  # time spent waiting for the provider
+    failed_wait_ms: float = 0.0  # time lost before that on tries that failed (set by RetryingProvider)
 
 
 class ProviderError(Exception):

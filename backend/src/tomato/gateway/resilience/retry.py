@@ -5,7 +5,9 @@ Pattern: Decorator. RetryingProvider wraps any LLMProvider and looks exactly lik
 The wrapped adapter (Groq, Gemini) does not change. That's O in SOLID.
 
 Which failures are retried:
-    server_error (5xx), timeout, network   → yes: often a brief hiccup
+    server_error (5xx), network            → yes: often a brief hiccup, and it fails fast
+    timeout                                → no: the user already waited the full timeout (30 s). Trying the same
+                                             slow model again doubles that; the fallback tries another model now
     rate_limited (429)                     → no: hammering a rate-limited provider makes it worse,
                                              so the fallback (Piece 25) moves to another provider
     bad_request (400/404)                  → no: our request is wrong, it would fail again
@@ -13,12 +15,13 @@ Which failures are retried:
 
 import asyncio
 import random
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tomato.gateway.providers.base import ChatResult, LLMProvider, ProviderError
 
-RETRYABLE_KINDS = {"server_error", "timeout", "network"}
+RETRYABLE_KINDS = {"server_error", "network"}
 
 
 @dataclass(frozen=True)
@@ -55,14 +58,18 @@ class RetryingProvider(LLMProvider):
 
     async def chat(self, payload: dict, model: str) -> ChatResult:
         attempt = 1
+        started = time.perf_counter()
+        failed_wait_ms = 0.0
         while True:
             try:
-                return await self._inner.chat(payload, model)
+                result = await self._inner.chat(payload, model)
+                return replace(result, failed_wait_ms=failed_wait_ms) if failed_wait_ms else result
             except ProviderError as error:
                 if not self._policy.should_retry(error, attempt):
                     raise
                 await self._sleep(self._policy.delay_s(attempt))
                 attempt += 1
+                failed_wait_ms = (time.perf_counter() - started) * 1000
 
     async def stream(self, payload: dict, model: str) -> AsyncIterator[dict]:
         """Retries only BEFORE the first chunk. After that the app has already received

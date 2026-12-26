@@ -37,7 +37,8 @@ class RequestContext:
     attempts: list[str] = field(default_factory=list)  # ["groq/gpt-oss-20b=chaos", "gemini/flash-lite=ok"]
     usage: Usage = field(default_factory=Usage)
     cost_inr: Decimal = Decimal(0)
-    provider_ms: float | None = None     # time spent waiting for providers (non-stream)
+    provider_ms: float | None = None     # time spent waiting for providers (non-stream), successful calls only
+    failed_wait_ms: float = 0.0          # time lost on provider calls that failed (timeouts, 5xx) before the answer
     first_chunk_ms: float | None = None  # time to the first chunk (stream)
     stream_overhead_ms: float | None = None  # stream: our time before the first chunk (= elapsed - provider's first chunk)
     schema: str | None = None            # "valid" / "repaired" (Step 8)

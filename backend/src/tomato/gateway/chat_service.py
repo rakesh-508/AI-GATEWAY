@@ -201,7 +201,7 @@ class ChatService:
         self._note_answer(ctx, start.model, start.provider, start.attempts, None, "")
         ctx.first_chunk_ms = start.first_chunk_ms
         # Our own share of the time-to-first-chunk: auth, limits, guardrails, routing (G2 load test).
-        ctx.stream_overhead_ms = max(0.0, ctx.elapsed_ms() - start.first_chunk_ms - ctx.embed_ms)
+        ctx.stream_overhead_ms = max(0.0, ctx.elapsed_ms() - start.first_chunk_ms - ctx.failed_wait_ms - ctx.embed_ms)
         handle.chunks = self._watch(handle, ctx, start.first_chunk, start.rest)
         return handle
 
@@ -250,6 +250,7 @@ class ChatService:
                      schema: str | None, text: str | None) -> None:
         ctx.model, ctx.provider, ctx.schema = model.name, provider, schema
         ctx.attempts = [str(a) for a in attempts]
+        ctx.failed_wait_ms = sum(a.failed_wait_ms for a in attempts)
         ctx.output_text = text or ""
 
     @staticmethod

@@ -61,4 +61,5 @@ def test_seed_is_idempotent(test_database_url):
                       "WHERE t.name = 'demo' AND p.name = 'refund-decision'")
     assert prompt and prompt[0]["live_version"] == 2
     assert query_db("SELECT count(*) AS n FROM eval_cases c JOIN eval_datasets d ON d.id = c.dataset_id "
-                    "WHERE d.name = 'refund-cases'")[0]["n"] == 4
+                    "JOIN teams t ON t.id = d.team_id "
+                    "WHERE t.name = 'demo' AND d.name = 'refund-cases'")[0]["n"] == 4

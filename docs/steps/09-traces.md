@@ -59,7 +59,7 @@ The request is finished once `publish()` has put the trace in the memory queue. 
 - **Route:** `endpoint`, `requested_model`, `policy`, `routed`, `model`, `provider`, `stream`, `attempts`, `fallback`.
 - **Result:** `status_code`, `error_code`, `error_message`, `schema_status`.
 - **Cost:** `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost_inr`.
-- **Time:** `latency_ms`, `provider_ms`, `overhead_ms` (= gateway time; G2 load test), `first_chunk_ms`.
+- **Time:** `latency_ms`, `provider_ms`, `overhead_ms` (= gateway time; G2 load test; waiting for a provider call that failed counts as `provider_ms`), `first_chunk_ms`.
 - **Other:** `cache_hit` (Step 10), `pii_redacted` (counts), `input_preview` and `output_preview` (redacted, 500 characters).
 
 ## Why these choices

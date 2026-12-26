@@ -5,9 +5,11 @@ import json
 import logging
 import time
 
+import pytest
 from redis.asyncio import Redis
 
 from tests.conftest import TEST_REDIS_URL, query_db
+from tomato.gateway.providers.base import ProviderError
 from tomato.shared.db import create_engine, create_sessionmaker
 from tomato.shared.redis_client import create_redis
 from tomato.traces import queries
@@ -103,6 +105,38 @@ def test_failed_requests_are_traced_too_and_still_redacted(client):
     assert trace["id"] == response.headers["X-Request-Id"]
     assert (trace["status_code"], trace["error_code"]) == (400, "blocked_topic")
     assert "9876543210" not in json.dumps(trace)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_waiting_for_a_provider_that_fails_is_not_blamed_on_the_gateway(client, api_key, fake_providers, stream):
+    """Seen live: two 30 s Gemini timeouts, then a good answer, was shown as "gateway 60 s"."""
+    fake = fake_providers["groq"]
+    real_chat, real_stream = fake.chat, fake.stream
+    timeout = ProviderError("groq", "Request timed out", status_code=None, retryable=True, kind="timeout")
+
+    async def slow_chat(payload, model):
+        if model == "openai/gpt-oss-20b":
+            await asyncio.sleep(0.6)
+            raise timeout
+        return await real_chat(payload, model)
+
+    async def slow_stream(payload, model):
+        if model == "openai/gpt-oss-20b":
+            await asyncio.sleep(0.6)
+            raise timeout
+        async for chunk in real_stream(payload, model):
+            yield chunk
+
+    fake.chat, fake.stream = slow_chat, slow_stream
+    response = _post(client, api_key, stream=stream)
+
+    assert response.status_code == 200
+    [trace] = stream_traces(1)
+    assert trace["attempts"][0] == "groq/gpt-oss-20b=timeout" and trace["fallback"] is True
+    assert trace["latency_ms"] >= 550
+    assert trace["overhead_ms"] < 400           # ours only: the 600 ms wait is not in it
+    if not stream:
+        assert trace["provider_ms"] >= 550      # it is the provider's time
 
 
 def test_fallback_is_recorded(client, api_key):

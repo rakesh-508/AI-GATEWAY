@@ -21,7 +21,7 @@ SOLID: S (this class only decides "which model next"; ChatService runs the reque
 
 import time
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from tomato.gateway.catalog import ModelInfo
 from tomato.gateway.providers.base import ChatResult, LLMProvider, ProviderError
@@ -39,6 +39,8 @@ BREAKER_OPEN = "breaker_open"
 class Attempt:
     model: str
     outcome: str  # ok | chaos | breaker_open | server_error | timeout | network | rate_limited | bad_request
+    # Time lost waiting for calls that failed. It is the provider's time, not gateway overhead.
+    failed_wait_ms: float = field(default=0.0, compare=False)
 
     def __str__(self) -> str:
         return f"{self.model}={self.outcome}"
@@ -66,12 +68,13 @@ class FallbackRunner:
         attempts: list[Attempt] = []
         errors: list[ProviderError] = []
         for model, provider in self._usable(candidates, failing, attempts):
+            started = time.perf_counter()
             try:
                 result = await provider.chat(payload, model.provider_model)
             except ProviderError as error:
-                self._failed(model, error, attempts, errors)
+                self._failed(model, error, attempts, errors, started)
                 continue
-            self._succeeded(model, attempts)
+            self._succeeded(model, attempts, result.failed_wait_ms)
             self._latency.record(model.name, result.latency_ms)
             return model, result, attempts
         raise self._all_failed(errors, attempts)
@@ -88,9 +91,9 @@ class FallbackRunner:
             except StopAsyncIteration:
                 first = None
             except ProviderError as error:
-                self._failed(model, error, attempts, errors)
+                self._failed(model, error, attempts, errors, started)
                 continue
-            self._succeeded(model, attempts)
+            self._succeeded(model, attempts)  # retries before the first chunk are already in first_chunk_ms
             return StreamStart(model, provider.name, first, upstream, attempts, (time.perf_counter() - started) * 1000)
         raise self._all_failed(errors, attempts)
 
@@ -116,17 +119,18 @@ class FallbackRunner:
             if provider is not None:
                 yield model, provider
 
-    def _succeeded(self, model: ModelInfo, attempts: list[Attempt]) -> None:
+    def _succeeded(self, model: ModelInfo, attempts: list[Attempt], failed_wait_ms: float = 0.0) -> None:
         self._breakers.get(model.provider).record_success()
-        attempts.append(Attempt(model.name, OK))
+        attempts.append(Attempt(model.name, OK, failed_wait_ms))
 
-    def _failed(self, model: ModelInfo, error: ProviderError, attempts: list[Attempt], errors: list[ProviderError]) -> None:
+    def _failed(self, model: ModelInfo, error: ProviderError, attempts: list[Attempt], errors: list[ProviderError],
+                started: float) -> None:
         breaker = self._breakers.get(model.provider)
         if error.kind == "bad_request":
             breaker.record_success()  # the provider answered; it's up
         else:
             breaker.record_failure()
-        attempts.append(Attempt(model.name, error.kind))
+        attempts.append(Attempt(model.name, error.kind, (time.perf_counter() - started) * 1000))
         errors.append(error)
 
     @staticmethod

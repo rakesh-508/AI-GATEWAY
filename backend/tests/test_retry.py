@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from tests.fakes import FakeProvider
@@ -58,8 +60,9 @@ async def test_backoff_grows_and_has_jitter():
     assert len(set(first)) > 1                     # random, not identical
 
 
-@pytest.mark.parametrize("kind", ["rate_limited", "bad_request"])
-async def test_429_and_400_are_not_retried(kind):
+# timeout: the user already waited the full timeout once; a healthy model is one step away
+@pytest.mark.parametrize("kind", ["rate_limited", "bad_request", "timeout"])
+async def test_429_400_and_timeouts_are_not_retried(kind):
     waits, flaky = [], FlakyProvider(failures=1, kind=kind)
 
     with pytest.raises(ProviderError):
@@ -76,6 +79,29 @@ async def test_gives_up_after_max_attempts():
         await retrying(flaky, waits).chat({}, "m")
 
     assert flaky.count == 3
+
+
+async def test_a_timed_out_stream_is_not_retried():
+    waits, flaky = [], FlakyProvider(failures=1, kind="timeout")
+
+    with pytest.raises(ProviderError):
+        [c async for c in retrying(flaky, waits).stream({}, "m")]
+
+    assert flaky.count == 1 and waits == []
+
+
+async def test_time_lost_on_a_failed_try_is_reported():
+    class SlowThenOk(FlakyProvider):
+        async def chat(self, payload, model):
+            if self.count < self.failures:
+                await asyncio.sleep(0.1)
+            return await super().chat(payload, model)
+
+    retried = await retrying(SlowThenOk(failures=1), []).chat({}, "m")
+    first_time = await retrying(FlakyProvider(failures=0), []).chat({}, "m")
+
+    assert retried.failed_wait_ms >= 50   # (timers can fire early) so the trace can count it as provider time, not ours
+    assert first_time.failed_wait_ms == 0
 
 
 async def test_stream_retries_before_first_chunk():

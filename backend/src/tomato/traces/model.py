@@ -38,6 +38,7 @@ def build_trace(ctx: RequestContext, *, endpoint: str, requested_model: str, str
     latency_ms = ctx.elapsed_ms()
     provider_ms = ctx.provider_ms
     if provider_ms is not None:
+        provider_ms += ctx.failed_wait_ms  # waiting for a provider that failed is still the provider's time
         overhead_ms = max(0.0, latency_ms - provider_ms - ctx.embed_ms)
     else:
         overhead_ms = ctx.stream_overhead_ms  # streams: our time before the first chunk; None if it never started
