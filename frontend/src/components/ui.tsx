@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 
 // ---------------------------------------------------------------- data loading
@@ -7,26 +7,30 @@ export function useApi<T>(path: string | null, refreshMs?: number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const wanted = useRef(path); // a slow answer for an earlier path must not replace a newer one
 
   const reload = useCallback(async () => {
     if (!path) return;
     setLoading(true);
     try {
-      setData(await api<T>(path));
+      const fresh = await api<T>(path);
+      if (wanted.current !== path) return;
+      setData(fresh);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (wanted.current === path) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (wanted.current === path) setLoading(false);
     }
   }, [path]);
 
   useEffect(() => {
+    wanted.current = path;
     reload();
     if (!refreshMs) return;
     const timer = setInterval(reload, refreshMs);
     return () => clearInterval(timer);
-  }, [reload, refreshMs]);
+  }, [path, reload, refreshMs]);
 
   return { data, error, loading, reload, setData };
 }

@@ -49,7 +49,8 @@ The official OpenAI SDK works unchanged: `OpenAI(base_url="https://3-6-66-101.ss
 
 Things to try in the UI:
 - **Playground** page: paste the demo key and send a message. Send it twice for a cache hit, tick "Pretend groq is
-  down" for a fallback, or press "Send 10 at once" to push against the rate limit.
+  down" for a fallback, or press "Send 10 at once" to push against the rate limit. It can also send
+  the saved prompt `refund-decision`.
 - **Agent** page: "I want a refund for order 1042, the food was cold". The refund agent works through the
   gateway, and its calls appear under **Traces**, filtered by session.
 - **Prompts** page: promote `refund-decision` v1 ↔ v2. The next request uses it, with no deploy.

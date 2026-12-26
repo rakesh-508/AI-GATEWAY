@@ -7,7 +7,7 @@ only way to call it with your own team key was code or curl.
 **Analogy:** the kitchen already had cameras and a menu board. This adds a counter where you can place an order.
 
 ## What it does: [Playground.tsx](../../frontend/src/pages/Playground.tsx)
-Paste a team key, pick a model (or `auto`), type a message, send. Each result shows the status, the model
+Paste a team key, pick a model (or `auto`), type a message or choose a saved prompt, send. Each result shows the status, the model
 that answered, cache hit or miss, fallback, hidden PII, tokens, ₹, time, and a link to the trace.
 
 | To test | Do this | Expect |
@@ -20,6 +20,7 @@ that answered, cache hit or miss, fallback, hidden PII, tokens, ₹, time, and a
 | PII | type a phone number | `hidden: phone=1` |
 | Blocked topic | a message on a blocked topic | 400 |
 | Routing | model `auto` | the chosen model and the policy |
+| Saved prompt | choose `refund-decision` with a `demo` key, send, roll back on the Prompts page, send again | the same request, a different version and answer |
 | Fallback | "Pretend groq is down" | a Gemini model answers |
 
 ## Decisions
@@ -27,11 +28,14 @@ that answered, cache hit or miss, fallback, hidden PII, tokens, ₹, time, and a
   headers, so it tests exactly what a real app gets. Caddy already serves both on one address, so there is no CORS.
 - **A refusal is a result, not an error.** The admin API client logs you out on a 401. The playground has its
   own `sendChat()`, so a wrong *team* key shows a 401 and leaves the *admin* logged in.
-- **The key stays in the tab's memory.** It is never written to browser storage, so a refresh clears it.
+- **The key stays in the tab's memory.** It is never written to browser storage, so a refresh clears it. The form and
+  results are kept the same way, so you can promote a prompt on another page, come back and compare.
 - **The fake outage affects one request.** It is the brief's `X-Tomato-Chaos` header, so other teams notice nothing.
 
 ## Trade-offs
 - It costs real tokens, charged to the team whose key is used.
+- A saved prompt is listed with its team, but the page can't tell which team a pasted key belongs to. A key of
+  another team gets the gateway's 404, with a hint.
 - One message at a time: no streaming, tools or chat history. The refund agent page covers tools.
 - In production the page needs Caddy, or in development Vite, to send `/v1` to the gateway. Opened directly on
   the control plane (:8001), the page loads but its requests get a 404.

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api, type Prompt, type PromptVersion, type Team } from "../api";
 import { Badge, Card, Empty, ErrorBox, Modal, useAction, useApi, when } from "../components/ui";
 
@@ -15,9 +15,9 @@ export default function PromptsPage() {
   const [creating, setCreating] = useState(false);
   const teamName = (id: string) => teams.data?.data.find((t) => t.id === id)?.name ?? id.slice(0, 8);
 
-  useEffect(() => {
-    if (!selected && list.data?.data.length) setSelected(list.data.data[0].id);
-  }, [list.data, selected]);
+  // Right after switching teams, list.data is still the OLD team's list: show only prompts of the chosen team.
+  const visible = (list.data?.data ?? []).filter((p) => !teamId || p.team_id === teamId);
+  const current = visible.find((p) => p.id === selected)?.id ?? visible[0]?.id ?? null;
 
   return (
     <>
@@ -37,11 +37,11 @@ export default function PromptsPage() {
       <ErrorBox error={list.error} />
       <div className="grid-2 narrow-left">
         <Card title="Prompts">
-          {list.data?.data.length ? (
+          {visible.length ? (
             <ul className="pick-list">
-              {list.data.data.map((p) => (
+              {visible.map((p) => (
                 <li key={p.id}>
-                  <button className={p.id === selected ? "on" : ""} onClick={() => setSelected(p.id)}>
+                  <button className={p.id === current ? "on" : ""} onClick={() => setSelected(p.id)}>
                     <strong>{p.name}</strong>
                     <span className="muted small">{teamName(p.team_id)} · {p.versions.length} versions</span>
                     {p.live_version ? <Badge tone="good">v{p.live_version} live</Badge> : <Badge>not live</Badge>}
@@ -51,11 +51,11 @@ export default function PromptsPage() {
             </ul>
           ) : <Empty>No prompts yet.</Empty>}
         </Card>
-        {selected ? <PromptDetail key={selected} id={selected} onChanged={list.reload} /> : <Card><Empty>Pick a prompt.</Empty></Card>}
+        {current ? <PromptDetail key={current} id={current} onChanged={list.reload} /> : <Card><Empty>Pick a prompt.</Empty></Card>}
       </div>
       {creating && (
         <CreatePromptModal teams={teams.data?.data ?? []} defaultTeam={teamId} onClose={() => setCreating(false)}
-          onCreated={(p) => { setCreating(false); list.reload(); setSelected(p.id); }} />
+          onCreated={(p) => { setCreating(false); if (teamId && p.team_id !== teamId) setTeamId(p.team_id); list.reload(); setSelected(p.id); }} />
       )}
     </>
   );

@@ -54,11 +54,12 @@ function errorMessage(data: any, status: number): string {
 }
 
 // ---------------------------------------------------------------- the gateway (playground)
-export type ChatRequest = { key: string; model: string; message: string; skipCache: boolean; failProviders: string[] };
+export type PromptRef = { id: string; version?: string; variables: Record<string, string> }; // no version = the live one
+export type ChatRequest = { key: string; model: string; message: string; prompt?: PromptRef; skipCache: boolean; failProviders: string[] };
 export type ChatResult = {
   status: number; // 0 = no answer at all (network problem)
   ms: number; reply: string | null; error: string | null; errorCode: string | null; requestId: string | null;
-  model: string | null; policy: string | null; cache: string | null; fallback: boolean; attempts: string | null;
+  model: string | null; prompt: string | null; policy: string | null; cache: string | null; fallback: boolean; attempts: string | null;
   pii: string | null; tokens: number | null; costInr: number | null; retryAfter: string | null;
 };
 
@@ -70,12 +71,13 @@ export async function sendChat(r: ChatRequest): Promise<ChatResult> {
   if (r.skipCache) headers["X-Tomato-Cache"] = "off";
   if (r.failProviders.length) headers["X-Tomato-Chaos"] = `fail-provider=${r.failProviders.join(",")}`;
   const nothing: ChatResult = {
-    status: 0, ms: 0, reply: null, error: null, errorCode: null, requestId: null, model: null, policy: null, cache: null,
+    status: 0, ms: 0, reply: null, error: null, errorCode: null, requestId: null, model: null, prompt: null, policy: null, cache: null,
     fallback: false, attempts: null, pii: null, tokens: null, costInr: null, retryAfter: null,
   };
+  const content = r.prompt ? { prompt: r.prompt } : { messages: [{ role: "user", content: r.message }] };
   try {
     const response = await fetch("/v1/chat/completions", {
-      method: "POST", headers, body: JSON.stringify({ model: r.model, messages: [{ role: "user", content: r.message }] }),
+      method: "POST", headers, body: JSON.stringify({ model: r.model, ...content }),
     });
     const text = await response.text();
     const data = text ? safeJson(text) : null;
@@ -85,7 +87,7 @@ export async function sendChat(r: ChatRequest): Promise<ChatResult> {
       status: response.status, ms: performance.now() - started,
       reply: data?.choices?.[0]?.message?.content ?? null,
       error: response.ok ? null : errorMessage(data, response.status), errorCode: data?.error?.code ?? null,
-      requestId: h("X-Request-Id"), model: h("X-Tomato-Model"),
+      requestId: h("X-Request-Id"), model: h("X-Tomato-Model"), prompt: h("X-Tomato-Prompt"),
       policy: h("X-Tomato-Routed") === "true" ? h("X-Tomato-Policy") : null,
       cache: h("X-Tomato-Cache"), fallback: h("X-Tomato-Fallback") === "true", attempts: h("X-Tomato-Attempts"),
       pii: h("X-Tomato-Pii-Redacted"), tokens: data?.usage?.total_tokens ?? null,

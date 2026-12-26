@@ -1,10 +1,20 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { sendChat, type ChatResult, type Meta } from "../api";
+import { sendChat, type ChatResult, type Meta, type Prompt, type Team } from "../api";
 import { Badge, Card, Empty, StatusBadge, inr, ms, num, useApi } from "../components/ui";
 
-// Kept only in this tab's memory, so it survives a visit to another page but not a refresh. Never stored.
-let rememberedKey = "";
+type Row = ChatResult & { n: number };
+type Form = {
+  key: string; model: string; message: string; skipCache: boolean; down: string[];
+  promptId: string; version: string; values: Record<string, string>; // promptId "" = write a message; version "" = live
+};
+
+// Kept only in this tab's memory: it survives a visit to another page (promote a prompt, then come back
+// and compare), but not a refresh. The key is never stored.
+let remembered: { form: Form; results: Row[]; count: number } = {
+  form: { key: "", model: "groq/gpt-oss-20b", message: "Say hello in one line", skipCache: false, down: [], promptId: "", version: "", values: {} },
+  results: [], count: 0,
+};
 
 const BURST = 10;
 
@@ -14,6 +24,7 @@ const REFUSALS: Record<string, string> = {
   rate_limit_exceeded: "Rate limit: this key sent too many requests in the last minute.",
   budget_exceeded: "Budget used up: this team can't spend more this month.",
   blocked_topic: "Blocked topic: this team doesn't allow this subject.",
+  prompt_not_found: "Prompt not found: use a key of the team that owns this prompt.",
   network_error: "The gateway could not be reached.",
 };
 
@@ -27,30 +38,49 @@ function cacheBadge(status: string | null) {
 
 export default function PlaygroundPage() {
   const meta = useApi<Meta>("/api/meta");
-  const [key, setKey] = useState(rememberedKey);
+  const prompts = useApi<{ data: Prompt[] }>("/api/prompts");
+  const teams = useApi<{ data: Team[] }>("/api/teams");
+  const [form, setForm] = useState(remembered.form);
   const [showKey, setShowKey] = useState(false);
-  const [model, setModel] = useState("groq/gpt-oss-20b");
-  const [message, setMessage] = useState("Say hello in one line");
-  const [skipCache, setSkipCache] = useState(false);
-  const [down, setDown] = useState<string[]>([]);
-  const [results, setResults] = useState<(ChatResult & { n: number })[]>([]);
-  const [count, setCount] = useState(0);
+  const [results, setResults] = useState(remembered.results);
   const [busy, setBusy] = useState(false);
+  const { key, model, message, skipCache, down, version, values } = form;
 
-  const ready = !busy && key.trim() !== "" && message.trim() !== "";
+  function set(change: Partial<Form>) {
+    remembered.form = { ...remembered.form, ...change };
+    setForm(remembered.form);
+  }
+  function show(rows: Row[]) {
+    remembered.results = rows;
+    setResults(rows);
+  }
+
+  const teamName = (id: string) => teams.data?.data.find((t) => t.id === id)?.name ?? id.slice(0, 8);
+  const usable = prompts.data?.data.filter((p) => p.versions.length) ?? [];
+  const prompt = usable.find((p) => p.id === form.promptId);
+  const chosen = prompt?.versions.find((v) => v.version === (version ? Number(version) : prompt.live_version));
+  const variables = chosen?.variables ?? [];
+  const filled = prompt ? !!chosen && variables.every((v) => values[v]?.trim()) : message.trim() !== "";
+  const ready = !busy && key.trim() !== "" && filled;
 
   async function send(times: number) {
     if (!ready) return;
     setBusy(true);
-    const request = { key: key.trim(), model, message, skipCache, failProviders: down };
+    const request = {
+      key: key.trim(), model, message, skipCache, failProviders: down,
+      prompt: prompt && {
+        id: prompt.name, ...(version ? { version } : {}), variables: Object.fromEntries(variables.map((v) => [v, values[v]])),
+      },
+    };
     const batch = await Promise.all(Array.from({ length: times }, () => sendChat(request)));
-    setResults((old) => [...batch.map((r, i) => ({ ...r, n: count + i + 1 })).reverse(), ...old].slice(0, 50));
-    setCount((c) => c + times);
+    const first = remembered.count + 1;
+    remembered.count += times;
+    show([...batch.map((r, i) => ({ ...r, n: first + i })).reverse(), ...remembered.results].slice(0, 50));
     setBusy(false);
   }
 
   function toggleDown(provider: string) {
-    setDown((d) => (d.includes(provider) ? d.filter((p) => p !== provider) : [...d, provider]));
+    set({ down: down.includes(provider) ? down.filter((p) => p !== provider) : [...down, provider] });
   }
 
   const providers = [...new Set(meta.data?.models.map((m) => m.provider) ?? ["groq", "gemini"])];
@@ -70,21 +100,42 @@ export default function PlaygroundPage() {
             <label htmlFor="pg-key">Team key (from Teams & keys; not saved)</label>
             <div className="row chat-input">
               <input id="pg-key" type={showKey ? "text" : "password"} value={key} placeholder="tmt_…" autoComplete="off" spellCheck={false}
-                onChange={(e) => { setKey(e.target.value); rememberedKey = e.target.value; }} />
+                onChange={(e) => set({ key: e.target.value })} />
               <button type="button" onClick={() => setShowKey((s) => !s)}>{showKey ? "Hide" : "Show"}</button>
             </div>
             <label>Model
-              <select value={model} onChange={(e) => setModel(e.target.value)}>
+              <select value={model} onChange={(e) => set({ model: e.target.value })}>
                 <option value="auto">auto (the gateway chooses, by the team's policy)</option>
                 {(meta.data?.models.map((m) => m.name) ?? ["groq/gpt-oss-20b"]).map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
             </label>
-            <label>Message
-              <textarea rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
+            <label>What to send
+              <select value={prompt?.id ?? ""} onChange={(e) => set({ promptId: e.target.value, version: "" })}>
+                <option value="">My own message</option>
+                {usable.map((p) => <option key={p.id} value={p.id}>Saved prompt: {p.name} (team {teamName(p.team_id)})</option>)}
+              </select>
             </label>
+            {prompt ? (
+              <fieldset>
+                <legend>Saved prompt "{prompt.name}": needs a key of team {teamName(prompt.team_id)}</legend>
+                <label>Version
+                  <select value={version} onChange={(e) => set({ version: e.target.value })}>
+                    <option value="">live version {prompt.live_version ? `(now v${prompt.live_version})` : "(none yet: promote one first)"}</option>
+                    {prompt.versions.map((v) => <option key={v.version} value={v.version}>v{v.version}{v.notes ? ` (${v.notes})` : ""}</option>)}
+                  </select>
+                </label>
+                {variables.map((v) => (
+                  <label key={v}>{v}<input value={values[v] ?? ""} onChange={(e) => set({ values: { ...values, [v]: e.target.value } })} /></label>
+                ))}
+              </fieldset>
+            ) : (
+              <label>Message
+                <textarea rows={4} value={message} onChange={(e) => set({ message: e.target.value })} />
+              </label>
+            )}
             <fieldset>
               <legend>Test options</legend>
-              <label className="check"><input type="checkbox" checked={skipCache} onChange={(e) => setSkipCache(e.target.checked)} /> Skip the cache</label>
+              <label className="check"><input type="checkbox" checked={skipCache} onChange={(e) => set({ skipCache: e.target.checked })} /> Skip the cache</label>
               {providers.map((p) => (
                 <label key={p} className="check"><input type="checkbox" checked={down.includes(p)} onChange={() => toggleDown(p)} /> Pretend {p} is down (this request only)</label>
               ))}
@@ -98,7 +149,7 @@ export default function PlaygroundPage() {
         <Card title="Results" actions={results.length > 0 && (
           <>
             <span className="muted small">{accepted} ok · {results.length - accepted} refused or failed</span>
-            <button className="small ghost" onClick={() => setResults([])}>Clear</button>
+            <button className="small ghost" onClick={() => show([])}>Clear</button>
           </>
         )}>
           {!results.length && <Empty>{busy ? "Waiting for the answer…" : "Send a request to see the answer here."}</Empty>}
@@ -109,7 +160,7 @@ export default function PlaygroundPage() {
   );
 }
 
-function Result({ r }: { r: ChatResult & { n: number } }) {
+function Result({ r }: { r: Row }) {
   return (
     <div className="version">
       <div className="row between">
@@ -117,6 +168,7 @@ function Result({ r }: { r: ChatResult & { n: number } }) {
           <strong>#{r.n}</strong>
           {r.status > 0 ? <StatusBadge code={r.status} /> : <Badge tone="bad">no answer</Badge>}
           {r.model && <code>{r.model}</code>}
+          {r.prompt && <Badge tone="info">{r.prompt}</Badge>}
           {cacheBadge(r.cache)}
           {r.fallback && <Badge tone="warn">fallback</Badge>}
           {r.pii && <Badge tone="info">hidden: {r.pii}</Badge>}
