@@ -97,7 +97,7 @@ time went. The load test reads both.
 
 | Pattern | Where | Why |
 |---|---|---|
-| Adapter + Template Method | `providers/` | Groq and Gemini differ in small ways (error shapes, thinking tokens); one adapter base handles the rest |
+| Adapter + Template Method | `providers/` | Groq and Gemini differ in small ways (error shapes, thinking tokens, signed tool calls); one adapter base handles the rest |
 | Strategy | `routing/policies.py` | a new policy is one class; the router doesn't change |
 | Chain of Responsibility | pre-call checks ③–⑤ | each check does one thing and can stop the request; adding one doesn't touch the service |
 | Decorator | `RetryingProvider`, `CachedAuthenticator` | add retries / caching without changing the wrapped object |

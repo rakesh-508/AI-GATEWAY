@@ -45,13 +45,14 @@ The official OpenAI SDK works unchanged: `OpenAI(base_url="https://3-6-66-101.ss
 |---|---|---|
 | **Admin UI** (dashboard, teams, playground, prompts, evals, traces, refund agent) | open the live link and enter the admin token | **shared privately with the submission**, not in this public repo, because it allows changes (budgets, keys, prompts) |
 | **Demo team API key** | `tmt_Eanlw-3KXLACt-a5-yPj0cWQB3X43eUrjYCgOPDzAUM` | team `demo`, ₹20 budget, 30 requests/min, has the `refund-decision` prompt (v1, v2 live) and the `refund-cases` eval dataset |
-| **Any number of test teams** | `POST /api/eval/team` (above) | each gets ₹5 unless `budget_inr` is given; max 30 per IP per hour |
+| **Any number of test teams** | `POST /api/eval/team` (above) | each gets ₹5 unless `budget_inr` is given; max 1000 per IP per hour on the live site (default 30) |
 
 Things to try in the UI:
 - **Playground** page: paste the demo key and send a message. Send it twice for a cache hit, tick "Pretend groq is
   down" for a fallback, or press "Send 10 at once" to push against the rate limit. It can also send
-  the saved prompt `refund-decision`.
-- **Agent** page: "I want a refund for order 1042, the food was cold". The refund agent works through the
+  the saved prompt `refund-decision`. Tick "Stream the answer" to watch the words arrive, with the time to the first words.
+- **Refund agent** page: press the reset button first (refunds are only allowed within 48 hours of delivery, and
+  the demo orders get older every day). Then send "I want a refund for order 1042, the food was cold". The refund agent works through the
   gateway, and its calls appear under **Traces**, filtered by session.
 - **Prompts** page: promote `refund-decision` v1 ↔ v2. The next request uses it, with no deploy.
 - **Evals** page: run `refund-cases` across prompt versions × models, then promote the winner.
@@ -193,16 +194,16 @@ backend/src/tomato/
   mcp_server/     MCP server: read-only platform questions (HTTP at /mcp, or stdio)
   loadtest/       mock LLM + load generator (G2)
   shared/         settings, DB models, Redis, security
-backend/migrations/   Alembic (0001–0006)
+backend/migrations/   Alembic (0001–0008)
 backend/tests/        pytest suite
 frontend/             React 19 + TypeScript + Vite admin UI
 deploy/               Caddyfile, server scripts, production env template, load-test compose
-docs/steps/           17 build notes, one per step
+docs/steps/           23 build notes, one per step
 ```
 
 ## AI usage log
 
-Built with **Claude Code** (Anthropic's coding agent) as a pair programmer, over 17 steps. Each step went
+Built with **Claude Code** (Anthropic's coding agent) as a pair programmer, over 23 steps. Each step went
 the same way:
 1. Agree what the step should do.
 2. Claude writes the code and its tests.
@@ -222,6 +223,7 @@ Each step's notes, decisions and test results are in [docs/steps/](docs/steps/).
 - Every commit.
 - Hosting (AWS, one server).
 - What to build first: all mandatory items, then G1/G2. G3, MCP and A/B came last (days 4–5), once the mandatory items were live.
+- What to test by hand on the live site (26 Dec), and which of the problems found there to fix before submitting.
 - That secrets are never printed or committed. Keys move by script only, and `.env` and `.claude/` are
   git-ignored and checked before every commit.
 
@@ -236,6 +238,15 @@ Each step's notes, decisions and test results are in [docs/steps/](docs/steps/).
 - **Load test (AWS).** It showed overhead was CPU queueing, not work, so effort went into fewer Redis
   round trips and cheaper stream reading. A benchmark came first: aiohttp 2.1 ms vs httpx 9 ms CPU per stream.
 
+**Found by testing the live site by hand (26 Dec), after all automated tests were green:**
+- **The refund agent paid an invalid claim.** Late in a long chat, "I just changed my mind" was refunded (₹420) as
+  "food arrived cold": the model skipped the policy and made up a reason. Now the code refuses a refund until the
+  policy was read in the same turn, and pays only reasons from a fixed list.
+- **Tool chats could not fall back from Groq to Gemini.** Gemini rejects earlier tool calls without its signature.
+  It showed up when Groq hit its limit in the middle of a chat; the Gemini adapter now handles it.
+- **A timeout was retried**, so a user waited 60 s instead of 30 s, and the wait was counted as gateway overhead.
+- **UI bugs:** blank charts in the 7-day view, and a stale selection on the Prompts page.
+
 ## Known limits
 
 - **One server.** Postgres and Redis run beside the app, and backups are on the same disk. See
@@ -245,4 +256,6 @@ Each step's notes, decisions and test results are in [docs/steps/](docs/steps/).
 - **Streams are not JSON-schema-checked.** The chunks are sent before the whole answer exists.
 - **Topic matching is keyword-based** (whole words, plurals). It misses paraphrases. The planned upgrade is
   an embedding classifier.
-- **Free LLM tiers.** Heavy use can hit Groq/Gemini rate limits. Fallback absorbs some of it.
+- **Free LLM tiers.** Heavy use can hit Groq/Gemini limits (`groq/gpt-oss-20b`: 100 requests a day on our key).
+  Fallback absorbs some of it; if every provider is at its limit, you get a 502 and can try again shortly.
+- **The refund agent can't tell if a customer is lying.** The code limits the damage: at most ₹500, once per order.
