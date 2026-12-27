@@ -1,21 +1,21 @@
-"""Serve the MCP server (tomato.mcp_server) at /mcp on the control plane, for admins only.
+"""Serve the MCP server (tomato.mcp_server) at /mcp on the control plane, for admins (and the read-only reviewer login).
 
 A small ASGI middleware instead of app.mount(): a Starlette Mount("/mcp") does not match "/mcp" itself
 (only "/mcp/…"), and the admin UI's catch-all route would swallow it. Here, "/mcp" (with or without a
 trailing slash) goes to MCP; everything else goes on to the normal app.
 
-Auth: the same admin token as the admin API (Bearer, constant-time compare). The tools are read-only,
-but spend and error data are still internal.
+Auth: the same tokens as the admin API (Bearer, constant-time compare). The reviewer token works too, because
+every tool is read-only.
 
 Transport: MCP "streamable HTTP" in its simplest form: stateless and plain JSON replies (no SSE),
 so it works through Caddy and with several workers, and every request stands alone.
 """
 
 import json
-import secrets
 
 from mcp.server.transport_security import TransportSecuritySettings
 
+from tomato.control_plane.deps import token_role
 from tomato.mcp_server.server import build_server
 
 MCP_PATH = "/mcp"
@@ -34,7 +34,7 @@ def build_mcp_app(app):
 
 
 class McpMount:
-    """ASGI middleware: /mcp → MCP (admins only), everything else → the wrapped app."""
+    """ASGI middleware: /mcp → MCP (admin or reviewer token), everything else → the wrapped app."""
 
     def __init__(self, app, *, mcp_app, settings):
         self.app = app
@@ -44,11 +44,10 @@ class McpMount:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["path"].rstrip("/") != MCP_PATH:
             return await self.app(scope, receive, send)
-        expected = self.settings.admin_token
         auth = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
-        scheme, _, token = auth.partition(" ")
-        if not expected or scheme.lower() != "bearer" or not secrets.compare_digest(token.strip(), expected):
-            return await _unauthorized(send, locked=not expected)
+        locked = not self.settings.admin_token
+        if locked or token_role(self.settings, auth) is None:
+            return await _unauthorized(send, locked=locked)
         return await self.mcp_app({**scope, "path": MCP_PATH, "raw_path": MCP_PATH.encode()}, receive, send)
 
 

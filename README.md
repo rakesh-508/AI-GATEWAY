@@ -43,9 +43,11 @@ The official OpenAI SDK works unchanged: `OpenAI(base_url="https://3-6-66-101.ss
 
 | What | Login | Notes |
 |---|---|---|
-| **Admin UI** (dashboard, teams, playground, prompts, evals, traces, refund agent) | open the live link and enter the admin token | **shared privately with the submission**, not in this public repo, because it allows changes (budgets, keys, prompts) |
+| **Admin UI** (dashboard, teams, playground, prompts, evals, traces, refund agent) | open the live link and enter the **reviewer token**: `reviewer-oUAmnmTObbm9FCLE` | sees every page, can use the Playground and chat with the refund agent, but can't change anything: the server answers 403. The admin token, which can change budgets, keys and prompts, is not in this public repo |
 | **Demo team API key** | `tmt_Eanlw-3KXLACt-a5-yPj0cWQB3X43eUrjYCgOPDzAUM` | team `demo`, ₹20 budget, 30 requests/min, has the `refund-decision` prompt (v1, v2 live) and the `refund-cases` eval dataset |
 | **Any number of test teams** | `POST /api/eval/team` (above) | each gets ₹5 unless `budget_inr` is given; max 1000 per IP per hour on the live site (default 30) |
+
+The reviewer token is public and shows the request previews in the traces, so please don't send real personal data.
 
 Things to try in the UI:
 - **Playground** page: paste the demo key and send a message. Send it twice for a cache hit, tick "Pretend groq is
@@ -54,8 +56,10 @@ Things to try in the UI:
 - **Refund agent** page: press the reset button first (refunds are only allowed within 48 hours of delivery, and
   the demo orders get older every day). Then send "I want a refund for order 1042, the food was cold". The refund agent works through the
   gateway, and its calls appear under **Traces**, filtered by session.
-- **Prompts** page: promote `refund-decision` v1 ↔ v2. The next request uses it, with no deploy.
-- **Evals** page: run `refund-cases` across prompt versions × models, then promote the winner.
+- **Prompts** page: the versions of `refund-decision` and its promotion history. An admin promotes v1 ↔ v2 here, and the
+  next request uses it, with no deploy.
+- **Evals** page: the results of past runs, per prompt version × model. An admin starts runs and promotes the winner here.
+- To try the admin actions yourself, run it locally (below) with your own `ADMIN_TOKEN`.
 - **Dashboard**: p50/p95 latency, error rate, spend by team and by model.
 
 ## Feature status
@@ -73,7 +77,7 @@ Things to try in the UI:
 | G1 | Admin UI (React), with a playground for calling the gateway | ✅ | [15](docs/steps/15-admin-ui.md), [23](docs/steps/23-playground.md) |
 | G2 | Load test: 50 concurrent streams, p95 overhead < 50 ms | ✅ gateway-measured p95 **32–36 ms** on the 2-vCPU server; ⚠ the outside view is noisier there (see below) | [16](docs/steps/16-load-test.md) |
 | G3 | Shadow traffic: a sample of a team's real requests is copied to a candidate model in the background (never billed to the team, never slows the user); report: agreement with production, p50/p95 and ₹ of both, the biggest disagreements, a verdict; admin page + MCP tool | ✅ | [20](docs/steps/20-shadow-traffic.md) |
-| Bonus | MCP server: 10 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
+| Bonus | MCP server: 10 read-only tools ("which team spent the most yesterday?"), live at `/mcp` (admin or reviewer token) and over stdio | ✅ | [18](docs/steps/18-mcp-server.md) |
 | Bonus | A/B routing with online metrics: sticky split of `auto` traffic between two models, 👍/👎 feedback, per-arm p50/p95, errors, ₹, verdict with significance test; admin page + MCP tool | ✅ | [19](docs/steps/19-ab-routing.md) |
 | Bonus | Hindi PII | ✅ Devanagari digits (९८७६…); phone and Aadhaar numbers spoken digit by digit in Hindi, Hinglish or English ("नौ आठ सात…", "nau aath saat…", "double nine"); emails in Hindi words ("ravi एट gmail डॉट com", "at the rate"); Hindi blocked topics. Not covered: names and addresses | [21](docs/steps/21-hindi-pii.md) |
 
@@ -110,8 +114,8 @@ Before the fixes, the server run gave p95 60–64 ms. Details: [docs/steps/16-lo
 | `POST /api/eval/team` | none (test hook, `ENABLE_EVAL_HOOKS=true`) | body `{rpm?, budget_inr?, blocked_topics?}` → `{api_key}` |
 | `GET /api/eval/providers` | none (test hook) | configured providers |
 | `GET /healthz` | none | liveness |
-| `/api/*` (teams, keys, prompts, evals, A/B tests, shadow tests, dashboard, traces, agent) | `Bearer <ADMIN_TOKEN>` | control plane, used by the admin UI |
-| `POST /mcp` | `Bearer <ADMIN_TOKEN>` | MCP server (streamable HTTP): read-only platform questions |
+| `/api/*` (teams, keys, prompts, evals, A/B tests, shadow tests, dashboard, traces, agent) | `Bearer <ADMIN_TOKEN>`, or `Bearer <REVIEWER_TOKEN>` to look only | control plane, used by the admin UI |
+| `POST /mcp` | `Bearer <ADMIN_TOKEN>` or `<REVIEWER_TOKEN>` | MCP server (streamable HTTP): read-only platform questions |
 
 **Request headers**
 - `X-Tomato-Chaos: fail-provider=<name>`: the gateway treats that provider as failing for this one request.
@@ -166,7 +170,7 @@ uv run python -m tomato.evals.worker
 cd ../frontend && npm ci && npm run build   # the control plane then serves the UI at http://127.0.0.1:8001
 ```
 
-- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **416 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
+- Tests (they use their own database, `tomato_test`): `cd backend && uv run pytest`. Result: **431 passed, 1 xfailed**. GitHub Actions runs the same suite on every push, against real Postgres + pgvector and Redis, plus the admin UI build and a no-secrets check ([ci.yml](.github/workflows/ci.yml)).
 - Settings: see [.env.example](.env.example). Production uses [deploy/.env.production.example](deploy/.env.production.example).
 
 ## Deploy

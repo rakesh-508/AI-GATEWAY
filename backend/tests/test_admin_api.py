@@ -4,6 +4,7 @@ Every test that changes config then calls the REAL gateway (in-process) to prove
 takes effect on the very next request.
 """
 
+import re
 import uuid
 from datetime import datetime
 
@@ -39,6 +40,54 @@ def chat(client, key, content="Hello there", **extra):
 @pytest.mark.parametrize("path", ["/api/teams", "/api/meta", "/api/dashboard", "/api/traces"])
 def test_every_admin_endpoint_needs_the_admin_token(admin, api_key, path):
     assert admin.get(path, headers={"Authorization": f"Bearer {api_key}"}).status_code == 401
+
+
+REVIEWER = {"Authorization": "Bearer look-only"}
+
+
+@pytest.fixture
+def reviewer(settings, client):
+    with TestClient(create_control_plane(settings.model_copy(update={"admin_token": "test-admin", "reviewer_token": "look-only"}))) as c:
+        c.headers.update(REVIEWER)
+        yield c
+
+
+@pytest.mark.parametrize("path", ["/api/meta", "/api/teams", "/api/dashboard", "/api/traces", "/api/prompts",
+                                  "/api/evals/runs", "/api/ab-tests", "/api/shadow-tests"])
+def test_the_reviewer_can_look_at_everything(reviewer, path):
+    assert reviewer.get(path).status_code == 200
+
+
+def test_the_reviewer_cannot_change_anything(reviewer):
+    """Walks EVERY route of the control plane, so a write route added later is covered too."""
+    allowed, refused = set(), 0
+    for path, operations in reviewer.app.openapi()["paths"].items():
+        for method in operations.keys() - {"get"}:
+            url = re.sub(r"{\w+}", str(uuid.uuid4()), path)
+            if url in ("/api/agent/chat", "/api/agent/reset"):
+                allowed.add(url)
+                continue
+            response = reviewer.request(method, url, json={})
+            assert (response.status_code, response.json()["error"]["code"]) == (403, "reviewer_read_only"), (method, path)
+            refused += 1
+    assert allowed == {"/api/agent/chat", "/api/agent/reset"} and refused >= 14
+
+
+def test_the_reviewer_can_use_the_demo_agent(reviewer):
+    # The agent service isn't running in tests: 503 means the request got past the login.
+    assert reviewer.post("/api/agent/reset", json={}).status_code == 503
+
+
+def test_roles(reviewer, admin):
+    assert reviewer.get("/api/meta").json()["role"] == "reviewer"
+    assert reviewer.get("/api/meta", headers={"Authorization": "Bearer test-admin"}).json()["role"] == "admin"
+    assert reviewer.post("/mcp", headers={"Accept": "application/json, text/event-stream"}, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).status_code == 200
+
+
+@pytest.mark.parametrize("header", ["Bearer look-only", "Bearer ", "Bearer", "Bearer caf\u00e9".encode()])
+def test_without_a_reviewer_token_that_login_is_off(admin, header):
+    assert admin.get("/api/meta", headers={"Authorization": header}).status_code == 401
 
 
 def test_meta_offers_exactly_the_gateways_policies(admin):

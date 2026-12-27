@@ -150,7 +150,7 @@ export type Team = {
   routing_policy: string; cache_enabled: boolean; cache_threshold: number; cache_ttl_s: number; created_at: string;
   active_keys?: number; usage?: Usage; keys?: Key[];
 };
-export type Meta = { routing_policies: string[]; default_policy: string; models: { name: string; provider: string; quality: number; input_usd_per_1m: number; output_usd_per_1m: number }[] };
+export type Meta = { role: "admin" | "reviewer"; routing_policies: string[]; default_policy: string; models: { name: string; provider: string; quality: number; input_usd_per_1m: number; output_usd_per_1m: number }[] };
 export type Summary = { requests: number; p50_ms: number | null; p95_ms: number | null; p95_overhead_ms: number | null; error_rate: number | null; cache_hit_rate: number | null; fallback_rate: number | null; spend_inr: number };
 export type Bucket = { bucket: string; requests: number; p50_ms: number; p95_ms: number; error_rate: number; spend_inr: number };
 export type Dashboard = {

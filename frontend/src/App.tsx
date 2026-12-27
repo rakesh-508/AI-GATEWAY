@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { auth } from "./api";
+import { api, auth, type Meta } from "./api";
 import Login from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import TeamsPage from "./pages/Teams";
@@ -28,6 +28,13 @@ const NAV = [
 export default function App() {
   const [token, setToken] = useState(auth.get());
 
+  const [reviewer, setReviewer] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    api<Meta>("/api/meta").then((m) => setReviewer(m.role === "reviewer")).catch(() => {}); // only a label: the server enforces it
+  }, [token]);
+
   useEffect(() => {
     const logout = () => setToken(null);
     window.addEventListener("tomato-logout", logout); // any 401 from the API logs out
@@ -47,6 +54,7 @@ export default function App() {
             </NavLink>
           ))}
         </nav>
+        {reviewer && <p className="muted small">Reviewer login: look at everything, chat with the refund agent, use the Playground. Changes need an admin.</p>}
         <button className="ghost logout" onClick={() => { auth.clear(); setToken(null); }}>Log out</button>
       </aside>
       <main className="content">

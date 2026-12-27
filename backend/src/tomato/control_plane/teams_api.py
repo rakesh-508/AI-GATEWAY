@@ -18,7 +18,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from tomato.control_plane.deps import AdminDep, SessionDep
+from tomato.control_plane.deps import AdminDep, RoleDep, SessionDep
 from tomato.control_plane.team_admin import NewKey, TeamAdmin
 from tomato.gateway.catalog import DEFAULT_MODELS
 from tomato.gateway.routing.policies import DEFAULT_POLICY, POLICY_NAMES
@@ -81,8 +81,8 @@ def team_out(t: Team) -> dict[str, Any]:
 
 
 @router.get("/meta")
-async def meta() -> dict:
-    return {"routing_policies": list(POLICY_NAMES), "default_policy": DEFAULT_POLICY,
+async def meta(role: RoleDep) -> dict:
+    return {"role": role, "routing_policies": list(POLICY_NAMES), "default_policy": DEFAULT_POLICY,
             "models": [{"name": m.name, "provider": m.provider, "quality": m.quality,
                         "input_usd_per_1m": float(m.input_usd_per_1m), "output_usd_per_1m": float(m.output_usd_per_1m)}
                        for m in DEFAULT_MODELS]}

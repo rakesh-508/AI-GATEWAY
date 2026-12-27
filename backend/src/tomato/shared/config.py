@@ -57,6 +57,8 @@ class Settings(BaseSettings):
 
     # Control plane (Step 11): admins send "Authorization: Bearer <ADMIN_TOKEN>". Empty = admin API locked.
     admin_token: str = ""
+    # Optional second login that can only LOOK (plus chat with the demo refund agent). Safe to share. Empty = off.
+    reviewer_token: str = ""
 
     # Eval worker (Step 12): it calls the gateway like any app does.
     gateway_url: str = "http://127.0.0.1:8000"

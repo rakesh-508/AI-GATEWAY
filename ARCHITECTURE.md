@@ -235,6 +235,8 @@ In order:
 - **API keys.** SHA-256 hashed, shown once, revocable. A revoked key fails on the next request, because the
   auth version is bumped.
 - **Admin API.** A single `ADMIN_TOKEN`, compared with `secrets.compare_digest`. Next: per-admin SSO.
+- **Reviewer login.** An optional `REVIEWER_TOKEN` that can only look, plus chat with the demo refund agent and reset its
+  orders. It is an allow list on the server, so a write route added later is refused by default; a test walks every route.
 - **What is exposed.** Only Caddy is public. Postgres, Redis and the internal services are on a private
   Docker network.
 - **Test hooks.** They are public on the live site, as the brief requires, but limited: each test team gets

@@ -24,9 +24,9 @@ export default function Login({ onLogin }: { onLogin: (token: string) => void })
     <div className="login">
       <form className="card login-card" onSubmit={submit}>
         <div className="brand big"><span className="logo">●</span> Tomato</div>
-        <p className="muted">AI Platform admin. Sign in with the admin token.</p>
+        <p className="muted">AI Platform admin. Sign in with the admin or reviewer token.</p>
         <label>
-          Admin token
+          Token
           <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoFocus autoComplete="current-password" />
         </label>
         {error && <div className="error-box" role="alert">{error}</div>}
